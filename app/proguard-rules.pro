@@ -1,0 +1,2 @@
+-keepattributes *Annotation*
+-dontwarn com.android.internal.os.PowerProfile
