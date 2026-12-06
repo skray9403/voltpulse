@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -49,27 +50,39 @@ class BatteryMonitorEngine(
     private val _sessions = MutableStateFlow<List<ChargeSession>>(emptyList())
     val sessions: StateFlow<List<ChargeSession>> = _sessions.asStateFlow()
 
+    private val _dailyBars = MutableStateFlow<List<DailyHistoryBar>>(emptyList())
+    val dailyBars: StateFlow<List<DailyHistoryBar>> = _dailyBars.asStateFlow()
+
     private val _health = MutableStateFlow(BatteryHealthReport())
     val health: StateFlow<BatteryHealthReport> = _health.asStateFlow()
 
     private val _sleepMetrics = MutableStateFlow(SleepMetrics())
     val sleepMetrics: StateFlow<SleepMetrics> = _sleepMetrics.asStateFlow()
 
+    private val _activeSession = MutableStateFlow(ActiveSessionStats())
+    val activeSession: StateFlow<ActiveSessionStats> = _activeSession.asStateFlow()
+
     private val _alarmEvents = MutableSharedFlow<BatteryAlarmEvent>(extraBufferCapacity = 8)
     val alarmEvents: SharedFlow<BatteryAlarmEvent> = _alarmEvents.asSharedFlow()
 
     private var started = false
     private var lastSampleSavedMs = 0L
+    private var lastIntegrateTimeMs = 0L
     private var lastTickMs = SystemClock.elapsedRealtime()
     private var screenOnMsAccum = 0L
     private var screenOffMsAccum = 0L
     private var initialDeepSleepMs = (SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()).coerceAtLeast(0L)
 
-    // Active session accumulator
+    // Active session state (hardware CHARGE_COUNTER + real elapsed-time fallback)
     private var activeIsCharging: Boolean? = null
     private var sessionStartMs = 0L
     private var sessionStartLevel = 0
-    private var sessionMahAccum = 0f
+    private var sessionStartChargeCounterMah = 0f
+    private var sessionIntegratedMah = 0f
+    private var sessionScreenOnMs = 0L
+    private var sessionScreenOnMah = 0f
+    private var sessionScreenOffMs = 0L
+    private var sessionScreenOffMah = 0f
     private var sessionCurrentSum = 0f
     private var sessionCurrentCount = 0
     private var sessionPeakCurrentMa = 0f
@@ -78,7 +91,6 @@ class BatteryMonitorEngine(
     private var sessionMinTempC = 99f
     private var sessionChargerType = ChargerType.NONE
 
-    // Alarm cooldown tracking
     private var firedChargeLimit = false
     private var firedFullCharge = false
     private var firedLowBattery = false
@@ -110,7 +122,9 @@ class BatteryMonitorEngine(
         scope.launch {
             reloadFromDb()
             while (isActive) {
-                delay(2_000L)
+                val cfg = settingsStore.config.value
+                delay((cfg.notificationRefreshSec.coerceIn(1, 15) * 1000L))
+                if (cfg.dontUpdateScreenOff && !powerManager.isInteractive) continue
                 val latestIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 if (latestIntent != null) {
                     sampleNow(latestIntent)
@@ -124,6 +138,7 @@ class BatteryMonitorEngine(
         val loadedSessions = database.getAllSessions()
         _samples.value = loadedSamples
         _sessions.value = loadedSessions
+        _dailyBars.value = database.get10DayHistoryBars()
         recomputeHealth(loadedSessions)
     }
 
@@ -141,6 +156,53 @@ class BatteryMonitorEngine(
         } else {
             screenOffMsAccum += delta
         }
+    }
+
+    /**
+     * Reads Pixel / Android 14-17 internal BatteryManager HAL properties safely.
+     * Falls back cleanly to nulls on phones that don't expose these properties.
+     */
+    private fun readPixelHardwareHealth(systemCycleCount: Int?): PixelHardwareHealth {
+        val hasBatteryStats = appContext.checkSelfPermission(android.Manifest.permission.BATTERY_STATS) ==
+            PackageManager.PERMISSION_GRANTED
+
+        // BATTERY_PROPERTY_STATE_OF_HEALTH = 10 (public on Android 16+, BATTERY_STATS on 14-15)
+        val soh: Int? = runCatching {
+            val v = batteryManager.getIntProperty(PROP_STATE_OF_HEALTH)
+            if (v in 1..105) v else null
+        }.getOrNull()
+
+        // BATTERY_PROPERTY_MANUFACTURING_DATE = 7 (epoch seconds)
+        val mfgDate: Long? = runCatching {
+            val v = batteryManager.getLongProperty(PROP_MANUFACTURING_DATE)
+            if (v > 1_262_304_000L && v < 2_524_608_000L) v else null
+        }.getOrNull()
+
+        // BATTERY_PROPERTY_FIRST_USAGE_DATE = 8 (epoch seconds)
+        val firstUse: Long? = runCatching {
+            val v = batteryManager.getLongProperty(PROP_FIRST_USAGE_DATE)
+            if (v > 1_262_304_000L && v < 2_524_608_000L) v else null
+        }.getOrNull()
+
+        // BATTERY_PROPERTY_CHARGING_POLICY = 9
+        val policyLabel: String? = runCatching {
+            when (batteryManager.getIntProperty(PROP_CHARGING_POLICY)) {
+                1 -> "Default"
+                2 -> "Adaptive (Always On)"
+                3 -> "Adaptive Charging"
+                4 -> "Long-Life (80% Limit)"
+                else -> null
+            }
+        }.getOrNull()
+
+        return PixelHardwareHealth(
+            stateOfHealthPct = soh,
+            manufacturingDateSec = mfgDate,
+            firstUsageDateSec = firstUse,
+            chargingPolicyLabel = policyLabel,
+            cycleCount = systemCycleCount,
+            hasBatteryStatsPermission = hasBatteryStats
+        )
     }
 
     private fun sampleNow(intent: Intent) {
@@ -190,7 +252,8 @@ class BatteryMonitorEngine(
             null
         }
 
-        // Normalize currentNow (Android reports microamps on most devices, milliamps on a few OEMs)
+        val pixelHealth = readPixelHardwareHealth(cycleCount)
+
         val rawCurrentNow = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val rawCurrentAvg = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
         val cellMultiplier = if (cfg.dualCellBattery) 2f else 1f
@@ -216,18 +279,19 @@ class BatteryMonitorEngine(
             systemHealthLabel = healthLabel,
             chargeCounterMah = chargeCounterMah,
             systemCycleCount = cycleCount,
+            pixelHealth = pixelHealth,
             isScreenOn = screenOn,
             timestampMs = nowMs
         )
         _snapshot.value = snap
 
         trackSession(snap)
+        recomputeHealth(_sessions.value)
         updateSleepAndEstimates(snap)
         evaluateAlarms(snap, cfg)
 
-        // Persist time-series sample every 30 seconds or on level change
         val lastPersisted = _samples.value.lastOrNull()
-        if (nowMs - lastSampleSavedMs >= 30_000L || lastPersisted == null || lastPersisted.level != level) {
+        if (nowMs - lastSampleSavedMs >= 15_000L || lastPersisted == null || lastPersisted.level != level) {
             lastSampleSavedMs = nowMs
             val sample = TelemetrySample(
                 timestampMs = nowMs,
@@ -261,11 +325,17 @@ class BatteryMonitorEngine(
             return
         }
 
+        val dtMs = (snap.timestampMs - lastIntegrateTimeMs).coerceIn(0L, 120_000L)
+        lastIntegrateTimeMs = snap.timestampMs
+
         if (prevState != chargingNow) {
-            // Finalize previous session if it lasted >= 2 minutes or changed >= 2%
-            val durationMs = snap.timestampMs - sessionStartMs
+            val durationMs = (snap.timestampMs - sessionStartMs).coerceAtLeast(0L)
             val levelSpan = abs(snap.level - sessionStartLevel)
             if (durationMs >= 120_000L || levelSpan >= 2) {
+                val hardwareDeltaMah = if (sessionStartChargeCounterMah > 0f && snap.chargeCounterMah > 0f) {
+                    abs(snap.chargeCounterMah - sessionStartChargeCounterMah)
+                } else 0f
+                val finalMah = if (hardwareDeltaMah > 10f) hardwareDeltaMah else sessionIntegratedMah
                 val avgMa = if (sessionCurrentCount > 0) sessionCurrentSum / sessionCurrentCount else 0f
                 val score = if (prevState) {
                     BatteryAnalyticsCalculator.computeChargeScore(
@@ -273,16 +343,15 @@ class BatteryMonitorEngine(
                         peakTempC = sessionPeakTempC,
                         peakWatts = sessionPeakWatts
                     )
-                } else {
-                    100
-                }
+                } else 100
+
                 val finished = ChargeSession(
                     isCharging = prevState,
                     startTimeMs = sessionStartMs,
                     endTimeMs = snap.timestampMs,
                     startLevel = sessionStartLevel,
                     endLevel = snap.level,
-                    deltaMah = sessionMahAccum,
+                    deltaMah = finalMah,
                     avgCurrentMa = avgMa,
                     peakCurrentMa = sessionPeakCurrentMa,
                     peakWatts = sessionPeakWatts,
@@ -295,6 +364,7 @@ class BatteryMonitorEngine(
                     database.insertSession(finished)
                     val updated = database.getAllSessions()
                     _sessions.value = updated
+                    _dailyBars.value = database.get10DayHistoryBars()
                     recomputeHealth(updated)
                 }
             }
@@ -302,22 +372,64 @@ class BatteryMonitorEngine(
             firedChargeLimit = false
             firedFullCharge = false
         } else {
-            // Integrate mAh over ~2s interval: mA * (2 / 3600)
-            sessionMahAccum += abs(snap.currentNowMa) * (2f / 3600f)
+            // Real elapsed-time current integration (accurate even in Doze/screen-off)
+            val stepMah = abs(snap.currentNowMa) * (dtMs / 3_600_000f)
+            sessionIntegratedMah += stepMah
+            if (snap.isScreenOn) {
+                sessionScreenOnMs += dtMs
+                sessionScreenOnMah += stepMah
+            } else {
+                sessionScreenOffMs += dtMs
+                sessionScreenOffMah += stepMah
+            }
             sessionCurrentSum += abs(snap.currentNowMa)
             sessionCurrentCount += 1
             if (abs(snap.currentNowMa) > sessionPeakCurrentMa) sessionPeakCurrentMa = abs(snap.currentNowMa)
             if (snap.powerWatts > sessionPeakWatts) sessionPeakWatts = snap.powerWatts
             if (snap.temperatureC > sessionPeakTempC) sessionPeakTempC = snap.temperatureC
             if (snap.temperatureC in 1f..sessionMinTempC) sessionMinTempC = snap.temperatureC
+
+            val durationMs = (snap.timestampMs - sessionStartMs).coerceAtLeast(1L)
+            val hwDelta = if (sessionStartChargeCounterMah > 0f && snap.chargeCounterMah > 0f) {
+                abs(snap.chargeCounterMah - sessionStartChargeCounterMah)
+            } else 0f
+            val bestMah = if (hwDelta > 5f) hwDelta else sessionIntegratedMah
+            val deltaPct = snap.level - sessionStartLevel
+            val hours = (durationMs / 3_600_000f).coerceAtLeast(1f / 3600f)
+            val avgMa = if (sessionCurrentCount > 0) sessionCurrentSum / sessionCurrentCount else abs(snap.currentNowMa)
+
+            _activeSession.value = ActiveSessionStats(
+                isCharging = chargingNow,
+                startTimeMs = sessionStartMs,
+                durationMs = durationMs,
+                deltaPct = deltaPct,
+                deltaMah = bestMah,
+                ratePctPerHr = abs(deltaPct) / hours,
+                avgCurrentMa = avgMa,
+                screenOnMs = sessionScreenOnMs,
+                screenOnMah = sessionScreenOnMah,
+                screenOffMs = sessionScreenOffMs,
+                screenOffMah = sessionScreenOffMah,
+                peakWatts = sessionPeakWatts,
+                peakTempC = sessionPeakTempC,
+                currentScore = if (chargingNow) {
+                    BatteryAnalyticsCalculator.computeChargeScore(snap.level, sessionPeakTempC, sessionPeakWatts)
+                } else 100
+            )
         }
     }
 
     private fun resetSession(snap: BatterySnapshot) {
         activeIsCharging = snap.isCharging
         sessionStartMs = snap.timestampMs
+        lastIntegrateTimeMs = snap.timestampMs
         sessionStartLevel = snap.level
-        sessionMahAccum = 0f
+        sessionStartChargeCounterMah = snap.chargeCounterMah
+        sessionIntegratedMah = 0f
+        sessionScreenOnMs = 0L
+        sessionScreenOnMah = 0f
+        sessionScreenOffMs = 0L
+        sessionScreenOffMah = 0f
         sessionCurrentSum = abs(snap.currentNowMa)
         sessionCurrentCount = 1
         sessionPeakCurrentMa = abs(snap.currentNowMa)
@@ -325,14 +437,22 @@ class BatteryMonitorEngine(
         sessionPeakTempC = snap.temperatureC
         sessionMinTempC = snap.temperatureC
         sessionChargerType = snap.chargerType
+        _activeSession.value = ActiveSessionStats(
+            isCharging = snap.isCharging,
+            startTimeMs = snap.timestampMs,
+            peakWatts = snap.powerWatts,
+            peakTempC = snap.temperatureC
+        )
     }
 
     private fun recomputeHealth(sessions: List<ChargeSession>) {
         val design = getDesignCapacityMah()
+        val snap = _snapshot.value
         _health.value = BatteryAnalyticsCalculator.estimateHealthReport(
             designCapacityMah = design,
             sessions = sessions,
-            systemCycleCount = _snapshot.value.systemCycleCount
+            systemCycleCount = snap.systemCycleCount,
+            pixelHealth = snap.pixelHealth
         )
     }
 
@@ -466,5 +586,13 @@ class BatteryMonitorEngine(
             val cap = (method.invoke(instance) as? Double)?.toInt() ?: 4500
             if (cap in 1500..20000) cap else 4500
         }.getOrDefault(4500)
+    }
+
+    companion object {
+        // Android 14-17 AOSP BatteryManager internal/public property IDs
+        private const val PROP_MANUFACTURING_DATE = 7
+        private const val PROP_FIRST_USAGE_DATE = 8
+        private const val PROP_CHARGING_POLICY = 9
+        private const val PROP_STATE_OF_HEALTH = 10
     }
 }

@@ -13,9 +13,12 @@ import androidx.core.app.NotificationCompat
 import com.skray9403.voltpulse.MainActivity
 import com.skray9403.voltpulse.R
 import com.skray9403.voltpulse.VoltPulseApp
+import com.skray9403.voltpulse.data.AlarmConfig
 import com.skray9403.voltpulse.data.BatteryAlarmEvent
 import com.skray9403.voltpulse.data.BatteryAnalyticsCalculator
 import com.skray9403.voltpulse.data.BatterySnapshot
+import com.skray9403.voltpulse.data.NotificationPriorityMode
+import com.skray9403.voltpulse.data.SleepMetrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +43,11 @@ class BatteryMonitorService : Service() {
 
         startForeground(
             NOTIFICATION_ID_LIVE,
-            buildLiveNotification(app.monitorEngine.snapshot.value, app.settingsStore.config.value.useFahrenheit)
+            buildLiveNotification(
+                app.monitorEngine.snapshot.value,
+                app.monitorEngine.sleepMetrics.value,
+                app.settingsStore.config.value
+            )
         )
 
         scope.launch {
@@ -49,7 +56,7 @@ class BatteryMonitorService : Service() {
                 if (cfg.persistentNotification) {
                     notificationManager.notify(
                         NOTIFICATION_ID_LIVE,
-                        buildLiveNotification(snap, cfg.useFahrenheit)
+                        buildLiveNotification(snap, app.monitorEngine.sleepMetrics.value, cfg)
                     )
                 }
                 if (cfg.floatingOverlay) {
@@ -67,9 +74,7 @@ class BatteryMonitorService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
         overlayController.hide()
@@ -102,7 +107,11 @@ class BatteryMonitorService : Service() {
         }
     }
 
-    private fun buildLiveNotification(snap: BatterySnapshot, useF: Boolean): Notification {
+    private fun buildLiveNotification(
+        snap: BatterySnapshot,
+        sleep: SleepMetrics,
+        cfg: AlarmConfig
+    ): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -110,14 +119,36 @@ class BatteryMonitorService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val sign = if (snap.currentNowMa > 0) "+" else ""
-        val tempStr = BatteryAnalyticsCalculator.formatTemperature(snap.temperatureC, useF)
+        val tempStr = BatteryAnalyticsCalculator.formatTemperature(snap.temperatureC, cfg.useFahrenheit)
         val title = "${snap.level}% • ${snap.chargingSpeedLabel} • $tempStr"
-        val body = "${sign}${"%.0f".format(snap.currentNowMa)} mA • ${"%.1f".format(snap.powerWatts)} W • ${snap.voltageMv} mV"
+
+        val parts = mutableListOf(
+            "${sign}${"%.0f".format(snap.currentNowMa)} mA • ${"%.1f".format(snap.powerWatts)} W • ${snap.voltageMv} mV"
+        )
+        if (cfg.showScreenStats) {
+            parts += "SoT ${BatteryAnalyticsCalculator.formatDuration(sleep.screenOnMs)}"
+        }
+        if (cfg.showSleepStats) {
+            parts += "Deep Sleep ${(sleep.deepSleepRatio * 100).toInt()}%"
+        }
+
+        val priority = when (cfg.notificationPriority) {
+            NotificationPriorityMode.HIGH -> NotificationCompat.PRIORITY_HIGH
+            NotificationPriorityMode.DEFAULT -> NotificationCompat.PRIORITY_DEFAULT
+            NotificationPriorityMode.MINIMAL -> NotificationCompat.PRIORITY_MIN
+        }
+        val visibility = if (cfg.showOnSecureLockscreen) {
+            NotificationCompat.VISIBILITY_PUBLIC
+        } else {
+            NotificationCompat.VISIBILITY_SECRET
+        }
 
         return NotificationCompat.Builder(this, CHANNEL_LIVE)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(parts.joinToString(" • "))
+            .setPriority(priority)
+            .setVisibility(visibility)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -144,8 +175,8 @@ class BatteryMonitorService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_LIVE = "voltpulse_live"
-        private const val CHANNEL_ALARMS = "voltpulse_alarms"
+        const val CHANNEL_LIVE = "voltpulse_live"
+        const val CHANNEL_ALARMS = "voltpulse_alarms"
         private const val NOTIFICATION_ID_LIVE = 4001
 
         fun start(context: Context) {

@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skray9403.voltpulse.data.AppThemeMode
 
 private val VoltDarkColorScheme = darkColorScheme(
     primary = Color(0xFF7BE8B8),
@@ -132,17 +133,36 @@ private val VoltExpressiveTypography = Typography(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VoltPulseTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
+    val darkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
+    }
+
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         darkTheme -> VoltDarkColorScheme
         else -> expressiveLightColorScheme()
+    }
+
+    val colorScheme = if (themeMode == AppThemeMode.AMOLED) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0C0F0E),
+            surfaceContainer = Color(0xFF121614),
+            surfaceContainerHigh = Color(0xFF1A1F1D)
+        )
+    } else {
+        baseScheme
     }
 
     MaterialExpressiveTheme(

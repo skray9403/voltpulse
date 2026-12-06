@@ -4,7 +4,9 @@ import com.skray9403.voltpulse.data.BatteryAnalyticsCalculator
 import com.skray9403.voltpulse.data.ChargeSession
 import com.skray9403.voltpulse.data.ChargerType
 import com.skray9403.voltpulse.data.HealthConfidence
+import com.skray9403.voltpulse.data.PixelHardwareHealth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,7 +29,28 @@ class BatteryAnalyticsCalculatorTest {
     }
 
     @Test
-    fun healthReportEstimatesCapacityAndConfidenceFromQualifyingSessions() {
+    fun pixelHardwareSohTakesPriorityWhenAvailable() {
+        val pixelHal = PixelHardwareHealth(
+            stateOfHealthPct = 91,
+            cycleCount = 142,
+            chargingPolicyLabel = "Adaptive Charging",
+            hasBatteryStatsPermission = true
+        )
+        val report = BatteryAnalyticsCalculator.estimateHealthReport(
+            designCapacityMah = 4500,
+            sessions = emptyList(),
+            systemCycleCount = 142,
+            pixelHealth = pixelHal
+        )
+        assertTrue(report.isHardwareReported)
+        assertEquals(91f, report.healthPercent, 0.01f)
+        assertEquals(4095, report.estimatedCapacityMah)
+        assertEquals(HealthConfidence.VERIFIED, report.confidence)
+        assertEquals(142f, report.cycleCount, 0.01f)
+    }
+
+    @Test
+    fun nonPixelPhoneFallsBackAutomaticallyToSessionEstimation() {
         val sessions = List(4) { idx ->
             ChargeSession(
                 id = idx.toLong(),
@@ -36,7 +59,7 @@ class BatteryAnalyticsCalculatorTest {
                 endTimeMs = 3_600_000L,
                 startLevel = 20,
                 endLevel = 80,
-                deltaMah = 2700f, // 60% span -> 4500 mAh full capacity
+                deltaMah = 2700f,
                 avgCurrentMa = 2700f,
                 peakCurrentMa = 3200f,
                 peakWatts = 18f,
@@ -49,12 +72,13 @@ class BatteryAnalyticsCalculatorTest {
         val report = BatteryAnalyticsCalculator.estimateHealthReport(
             designCapacityMah = 5000,
             sessions = sessions,
-            systemCycleCount = 100
+            systemCycleCount = null,
+            pixelHealth = PixelHardwareHealth()
         )
+        assertFalse(report.isHardwareReported)
         assertEquals(4500, report.estimatedCapacityMah)
         assertEquals(90f, report.healthPercent, 0.2f)
         assertEquals(HealthConfidence.ESTIMATED, report.confidence)
-        assertEquals(100f, report.cycleCount, 0.01f)
     }
 
     @Test

@@ -29,7 +29,27 @@ class SettingsStore(context: Context) {
         useFahrenheit = prefs.getBoolean("use_fahrenheit", false),
         persistentNotification = prefs.getBoolean("persistent_notification", true),
         floatingOverlay = prefs.getBoolean("floating_overlay", false),
-        chargingScreenEnabled = prefs.getBoolean("charging_screen_enabled", false)
+        chargingScreenEnabled = prefs.getBoolean("charging_screen_enabled", false),
+        themeMode = runCatching {
+            AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.SYSTEM.name) ?: AppThemeMode.SYSTEM.name)
+        }.getOrDefault(AppThemeMode.SYSTEM),
+        notificationRefreshSec = prefs.getInt("notif_refresh_sec", 2),
+        notificationPriority = runCatching {
+            NotificationPriorityMode.valueOf(
+                prefs.getString("notif_priority", NotificationPriorityMode.DEFAULT.name) ?: NotificationPriorityMode.DEFAULT.name
+            )
+        }.getOrDefault(NotificationPriorityMode.DEFAULT),
+        showOnSecureLockscreen = prefs.getBoolean("show_secure_lockscreen", true),
+        dontUpdateScreenOff = prefs.getBoolean("dont_update_screen_off", false),
+        showActiveIdleStats = prefs.getBoolean("show_active_idle_stats", true),
+        showScreenStats = prefs.getBoolean("show_screen_stats", true),
+        showSleepStats = prefs.getBoolean("show_sleep_stats", true),
+        showDailyTips = prefs.getBoolean("show_daily_tips", true),
+        resetUsageOnUnplug = prefs.getBoolean("reset_usage_on_unplug", false),
+        excludeFromRecents = prefs.getBoolean("exclude_from_recents", false),
+        lockPortrait = prefs.getBoolean("lock_portrait", false),
+        fullChargingReminder = prefs.getBoolean("full_charging_reminder", true),
+        startAfterBoot = prefs.getBoolean("start_after_boot", true)
     )
 
     fun update(transform: (AlarmConfig) -> AlarmConfig) {
@@ -55,6 +75,20 @@ class SettingsStore(context: Context) {
             .putBoolean("persistent_notification", next.persistentNotification)
             .putBoolean("floating_overlay", next.floatingOverlay)
             .putBoolean("charging_screen_enabled", next.chargingScreenEnabled)
+            .putString("theme_mode", next.themeMode.name)
+            .putInt("notif_refresh_sec", next.notificationRefreshSec)
+            .putString("notif_priority", next.notificationPriority.name)
+            .putBoolean("show_secure_lockscreen", next.showOnSecureLockscreen)
+            .putBoolean("dont_update_screen_off", next.dontUpdateScreenOff)
+            .putBoolean("show_active_idle_stats", next.showActiveIdleStats)
+            .putBoolean("show_screen_stats", next.showScreenStats)
+            .putBoolean("show_sleep_stats", next.showSleepStats)
+            .putBoolean("show_daily_tips", next.showDailyTips)
+            .putBoolean("reset_usage_on_unplug", next.resetUsageOnUnplug)
+            .putBoolean("exclude_from_recents", next.excludeFromRecents)
+            .putBoolean("lock_portrait", next.lockPortrait)
+            .putBoolean("full_charging_reminder", next.fullChargingReminder)
+            .putBoolean("start_after_boot", next.startAfterBoot)
             .apply()
     }
 }

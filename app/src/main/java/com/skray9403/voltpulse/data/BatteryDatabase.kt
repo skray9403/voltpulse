@@ -6,6 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
 
 class BatteryDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -69,12 +73,11 @@ class BatteryDatabase(context: Context) : SQLiteOpenHelper(
             put("is_screen_on", if (sample.isScreenOn) 1 else 0)
         }
         writableDatabase.insert("telemetry_samples", null, values)
-        // Retain 30 days of granular samples
         val cutoff = System.currentTimeMillis() - 30L * 24L * 3_600_000L
         writableDatabase.delete("telemetry_samples", "timestamp_ms < ?", arrayOf(cutoff.toString()))
     }
 
-    fun getRecentSamples(windowMs: Long = 24L * 3_600_000L, limit: Int = 240): List<TelemetrySample> {
+    fun getRecentSamples(windowMs: Long = 24L * 3_600_000L, limit: Int = 360): List<TelemetrySample> {
         val since = System.currentTimeMillis() - windowMs
         val list = mutableListOf<TelemetrySample>()
         readableDatabase.rawQuery(
@@ -126,7 +129,7 @@ class BatteryDatabase(context: Context) : SQLiteOpenHelper(
         return writableDatabase.insert("charge_sessions", null, values)
     }
 
-    fun getAllSessions(limit: Int = 200): List<ChargeSession> {
+    fun getAllSessions(limit: Int = 250): List<ChargeSession> {
         val list = mutableListOf<ChargeSession>()
         readableDatabase.rawQuery(
             """
@@ -165,14 +168,75 @@ class BatteryDatabase(context: Context) : SQLiteOpenHelper(
         return list
     }
 
+    fun get10DayHistoryBars(): List<DailyHistoryBar> {
+        val sessions = getAllSessions(500)
+        val dayFmt = SimpleDateFormat("EE", Locale.US)
+        val cal = Calendar.getInstance()
+        val result = mutableListOf<DailyHistoryBar>()
+        for (offset in 9 downTo 0) {
+            cal.timeInMillis = System.currentTimeMillis()
+            cal.add(Calendar.DAY_OF_YEAR, -offset)
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val start = cal.timeInMillis
+            val end = start + 24L * 3_600_000L
+
+            val daySessions = sessions.filter { it.endTimeMs in start until end }
+            val charged = daySessions.filter { it.isCharging }.sumOf { abs(it.levelDelta) }
+            val discharged = daySessions.filter { !it.isCharging }.sumOf { abs(it.levelDelta) }
+            result.add(
+                DailyHistoryBar(
+                    dayLabel = dayFmt.format(cal.time).take(2),
+                    chargedPct = charged,
+                    dischargedPct = discharged
+                )
+            )
+        }
+        return result
+    }
+
     fun exportCsv(): String {
         val sb = StringBuilder()
+        sb.appendLine("# COMPLETED SESSIONS")
         sb.appendLine("type,start_ms,end_ms,start_pct,end_pct,delta_mah,avg_ma,peak_watts,peak_temp_c,charger,score")
         getAllSessions(500).forEach { s ->
             sb.appendLine(
-                "${if (s.isCharging) "CHARGE" else "DISCHARGE"},${s.startTimeMs},${s.endTimeMs}," +
-                    "${s.startLevel},${s.endLevel},${"%.1f".format(s.deltaMah)},${"%.1f".format(s.avgCurrentMa)}," +
-                    "${"%.2f".format(s.peakWatts)},${"%.1f".format(s.peakTempC)},${s.chargerType.name},${s.chargeScore}"
+                String.format(
+                    Locale.US,
+                    "%s,%d,%d,%d,%d,%.1f,%.1f,%.2f,%.1f,%s,%d",
+                    if (s.isCharging) "CHARGE" else "DISCHARGE",
+                    s.startTimeMs,
+                    s.endTimeMs,
+                    s.startLevel,
+                    s.endLevel,
+                    s.deltaMah,
+                    s.avgCurrentMa,
+                    s.peakWatts,
+                    s.peakTempC,
+                    s.chargerType.name,
+                    s.chargeScore
+                )
+            )
+        }
+        sb.appendLine()
+        sb.appendLine("# LIVE TELEMETRY SAMPLES (LAST 24H)")
+        sb.appendLine("timestamp_ms,level_pct,current_ma,power_watts,voltage_mv,temp_c,is_charging,screen_on")
+        getRecentSamples(windowMs = 24L * 3_600_000L, limit = 2000).forEach { t ->
+            sb.appendLine(
+                String.format(
+                    Locale.US,
+                    "%d,%d,%.1f,%.2f,%d,%.1f,%b,%b",
+                    t.timestampMs,
+                    t.level,
+                    t.currentMa,
+                    t.powerWatts,
+                    t.voltageMv,
+                    t.temperatureC,
+                    t.isCharging,
+                    t.isScreenOn
+                )
             )
         }
         return sb.toString()

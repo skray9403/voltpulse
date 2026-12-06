@@ -25,10 +25,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Setup Gradle 9.6.0
+      - name: Setup Gradle 9.9.3
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 9.6.0
+          gradle-version: 9.9.3
 
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
@@ -55,7 +55,7 @@ jobs:
           name: VoltPulse CI Latest Debug APK
           body: |
             Automated Debug APK build from commit `${{ github.sha }}`.
-            Built with Jetpack Compose + Material 3 Expressive (`1.5.0`).
+            Built with AGP 9.5.3, Gradle 9.9.3, Kotlin 2.5.0, Compose BOM 2026.12.00, Material 3 Expressive 1.5.0.
           files: dist/VoltPulse-debug.apk
           prerelease: true
           make_latest: false

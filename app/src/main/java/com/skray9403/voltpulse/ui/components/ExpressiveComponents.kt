@@ -49,10 +49,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,7 +66,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.skray9403.voltpulse.data.ChargeSession
+import com.skray9403.voltpulse.data.DailyHistoryBar
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -88,7 +93,7 @@ fun ExpressiveSurfaceCard(
         label = "card_press_scale"
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (isPressed && onClick != null) 20.dp else 28.dp,
+        targetValue = if (isPressed && onClick != null) 18.dp else 24.dp,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "card_corner_morph"
     )
@@ -102,9 +107,7 @@ fun ExpressiveSurfaceCard(
                 onClick()
             }
         )
-    } else {
-        Modifier
-    }
+    } else Modifier
 
     Surface(
         modifier = modifier
@@ -131,7 +134,7 @@ fun RollingMetricText(
     color: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier
 ) {
-    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     AnimatedContent(
         targetState = text,
@@ -200,7 +203,6 @@ fun ExpressiveBatteryHeroRing(
             val arcSize = Size(this.size.width - inset * 2f, this.size.height - inset * 2f)
             val topLeft = Offset(inset, inset)
 
-            // Outer expressive track
             drawArc(
                 color = trackColor,
                 startAngle = 135f,
@@ -210,8 +212,6 @@ fun ExpressiveBatteryHeroRing(
                 size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
-
-            // Active spring-driven progress arc
             drawArc(
                 color = accentColor,
                 startAngle = 135f,
@@ -222,7 +222,6 @@ fun ExpressiveBatteryHeroRing(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // Subtle reactive charging energy dot riding the arc tip
             if (isCharging && animatedProgress > 0.02f) {
                 val tipAngleRad = Math.toRadians((135.0 + 270.0 * animatedProgress))
                 val radius = arcSize.width / 2f
@@ -285,7 +284,7 @@ fun ExpressiveMetricTile(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
@@ -305,7 +304,7 @@ fun ExpressiveMetricTile(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             RollingMetricText(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,
@@ -356,12 +355,12 @@ fun <T> ExpressiveSegmentedBar(
                 label = "seg_fg"
             )
             val corner by animateDpAsState(
-                targetValue = if (isSelected) 24.dp else 12.dp,
+                targetValue = if (isSelected) 24.dp else 10.dp,
                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = "seg_corner"
             )
             val weight by animateFloatAsState(
-                targetValue = if (isSelected) 1.18f else 1f,
+                targetValue = if (isSelected) 1.2f else 1f,
                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = "seg_weight"
             )
@@ -375,7 +374,7 @@ fun <T> ExpressiveSegmentedBar(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelect(item)
                     }
-                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                    .padding(vertical = 9.dp, horizontal = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -402,6 +401,7 @@ fun ExpressiveTelemetryChart(
     var scrubbedIndex by remember(values) { mutableStateOf<Int?>(null) }
     val minVal = remember(values) { values.minOrNull() ?: 0f }
     val maxVal = remember(values) { values.maxOrNull() ?: 100f }
+    val avgVal = remember(values) { if (values.isNotEmpty()) values.average().toFloat() else 0f }
     val range = (maxVal - minVal).takeIf { it > 0.01f } ?: 1f
 
     val activeValue = scrubbedIndex?.let { values.getOrNull(it) } ?: values.lastOrNull()
@@ -414,16 +414,22 @@ fun ExpressiveTelemetryChart(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (scrubbedIndex != null) "Selected Point" else "24h Telemetry",
+                text = if (scrubbedIndex != null) "Selected Point" else "Live Waveform",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (activeValue != null) {
-                RollingMetricText(
-                    text = "${"%.1f".format(activeValue)} $unit",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accentColor
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.16f)
+                ) {
+                    RollingMetricText(
+                        text = "${"%.1f".format(activeValue)} $unit",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -432,7 +438,7 @@ fun ExpressiveTelemetryChart(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
+                    .height(138.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
                 contentAlignment = Alignment.Center
@@ -449,7 +455,7 @@ fun ExpressiveTelemetryChart(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(144.dp)
+                .height(150.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .pointerInput(values) {
@@ -475,15 +481,16 @@ fun ExpressiveTelemetryChart(
         ) {
             val w = size.width
             val h = size.height
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
 
-            // Subtle horizontal reference guides
-            for (i in 0..2) {
-                val y = h * (i / 2f)
+            for (i in 0..3) {
+                val y = h * (i / 3f)
                 drawLine(
                     color = gridColor,
                     start = Offset(0f, y),
                     end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dash
                 )
             }
 
@@ -507,7 +514,7 @@ fun ExpressiveTelemetryChart(
             drawPath(
                 path = path,
                 color = accentColor,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
             )
 
             val focusIdx = scrubbedIndex ?: points.lastIndex
@@ -527,6 +534,292 @@ fun ExpressiveTelemetryChart(
                 color = accentColor,
                 radius = 4.5.dp.toPx(),
                 center = focusPt
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Battery Guru-style Average / Minimum / Maximum summary strip
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                ChartStatColumn("Average", "${"%.1f".format(avgVal)} $unit")
+                ChartStatColumn("Minimum", "${"%.1f".format(minVal)} $unit")
+                ChartStatColumn("Maximum", "${"%.1f".format(maxVal)} $unit")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartStatColumn(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/**
+ * 10-day Charged vs. Discharged dual-bar chart matching Battery Guru's History widget.
+ */
+@Composable
+fun ExpressiveDualBarHistoryChart(
+    bars: List<DailyHistoryBar>,
+    modifier: Modifier = Modifier
+) {
+    val chargedColor = MaterialTheme.colorScheme.primary
+    val dischargedColor = MaterialTheme.colorScheme.error
+    val emptyColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val maxPct = remember(bars) {
+        (bars.maxOfOrNull { maxOf(it.chargedPct, it.dischargedPct) } ?: 100).coerceAtLeast(100)
+    }
+    val refColor = MaterialTheme.colorScheme.outlineVariant
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendDot(chargedColor, "Charged")
+            LegendDot(dischargedColor, "Discharged")
+            Text(
+                text = "-- 100%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+        ) {
+            if (bars.isEmpty()) return@Canvas
+            val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+            val y100 = size.height * (1f - (100f / maxPct.toFloat()).coerceIn(0f, 1f))
+            drawLine(
+                color = refColor,
+                start = Offset(0f, y100),
+                end = Offset(size.width, y100),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dash
+            )
+
+            val slotW = size.width / bars.size
+            val barW = (slotW * 0.28f).coerceAtMost(12.dp.toPx())
+            val gap = 3.dp.toPx()
+
+            bars.forEachIndexed { idx, bar ->
+                val centerX = slotW * idx + slotW / 2f
+                val chH = ((bar.chargedPct.toFloat() / maxPct.toFloat()) * size.height).coerceAtLeast(
+                    if (bar.chargedPct > 0) 6.dp.toPx() else 12.dp.toPx()
+                )
+                val disH = ((bar.dischargedPct.toFloat() / maxPct.toFloat()) * size.height).coerceAtLeast(
+                    if (bar.dischargedPct > 0) 6.dp.toPx() else 12.dp.toPx()
+                )
+
+                drawRoundRect(
+                    color = if (bar.chargedPct > 0) chargedColor else emptyColor,
+                    topLeft = Offset(centerX - barW - gap / 2f, size.height - chH),
+                    size = Size(barW, chH),
+                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                )
+                drawRoundRect(
+                    color = if (bar.dischargedPct > 0) dischargedColor else emptyColor,
+                    topLeft = Offset(centerX + gap / 2f, size.height - disH),
+                    size = Size(barW, disH),
+                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            bars.forEach { bar ->
+                Text(
+                    text = bar.dayLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Horizontal stacked bar for Screen On / Held Awake / Deep Sleep time split.
+ */
+@Composable
+fun ExpressiveTimeSplitBar(
+    screenOnMs: Long,
+    heldAwakeMs: Long,
+    deepSleepMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val total = (screenOnMs + heldAwakeMs + deepSleepMs).coerceAtLeast(1L).toFloat()
+    val onFrac = (screenOnMs / total).coerceIn(0f, 1f)
+    val awakeFrac = (heldAwakeMs / total).coerceIn(0f, 1f)
+    val sleepFrac = (deepSleepMs / total).coerceIn(0f, 1f)
+
+    val onColor = MaterialTheme.colorScheme.primary
+    val awakeColor = MaterialTheme.colorScheme.tertiary
+    val sleepColor = MaterialTheme.colorScheme.surfaceContainerHighest
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(CircleShape)
+            .background(sleepColor),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (onFrac > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .weight(onFrac)
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(onColor)
+            )
+        }
+        if (awakeFrac > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .weight(awakeFrac)
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(awakeColor)
+            )
+        }
+        if (sleepFrac > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .weight(sleepFrac)
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(sleepColor)
+            )
+        }
+    }
+}
+
+/**
+ * 30-day Battery Health scatter chart showing measured capacity per charging session.
+ */
+@Composable
+fun ExpressiveHealthScatterChart(
+    sessions: List<ChargeSession>,
+    designCapacityMah: Int,
+    onSelectSession: (ChargeSession?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val qualifying = remember(sessions) {
+        sessions.filter { it.isCharging && it.levelDelta >= 15 && it.deltaMah > 100f }.reversed().takeLast(20)
+    }
+    var selectedIdx by remember(qualifying) { mutableStateOf<Int?>(null) }
+    val pointColor = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+    if (qualifying.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Complete 15%+ charging sessions to plot capacity points.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(130.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .pointerInput(qualifying) {
+                detectTapGestures { offset ->
+                    val idx = ((offset.x / size.width) * qualifying.lastIndex)
+                        .roundToInt()
+                        .coerceIn(0, qualifying.lastIndex)
+                    selectedIdx = idx
+                    onSelectSession(qualifying[idx])
+                }
+            }
+            .padding(14.dp)
+    ) {
+        val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+        for (i in 0..2) {
+            val y = size.height * (i / 2f)
+            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dash)
+        }
+
+        val coords = qualifying.mapIndexed { idx, s ->
+            val pct = ((s.deltaMah / (s.levelDelta / 100f)) / designCapacityMah.toFloat() * 100f)
+                .coerceIn(50f, 105f)
+            val x = if (qualifying.size == 1) size.width / 2f else (idx.toFloat() / qualifying.lastIndex) * size.width
+            val y = size.height * (1f - ((pct - 50f) / 55f).coerceIn(0f, 1f))
+            Offset(x, y)
+        }
+
+        if (coords.size >= 2) {
+            val path = Path().apply {
+                moveTo(coords.first().x, coords.first().y)
+                coords.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            drawPath(path, pointColor.copy(alpha = 0.5f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        }
+
+        coords.forEachIndexed { idx, pt ->
+            val isSel = idx == selectedIdx
+            drawCircle(
+                color = if (isSel) pointColor else pointColor.copy(alpha = 0.85f),
+                radius = if (isSel) 6.5.dp.toPx() else 4.dp.toPx(),
+                center = pt
             )
         }
     }

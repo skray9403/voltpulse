@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.skray9403.voltpulse.data.AlarmConfig
 import com.skray9403.voltpulse.data.BatteryAnalyticsCalculator
 import com.skray9403.voltpulse.data.ChargeSession
+import com.skray9403.voltpulse.data.DailyHistoryBar
 import com.skray9403.voltpulse.ui.HistoryFilter
+import com.skray9403.voltpulse.ui.components.ExpressiveDualBarHistoryChart
 import com.skray9403.voltpulse.ui.components.ExpressiveSegmentedBar
 import com.skray9403.voltpulse.ui.components.ExpressiveSurfaceCard
 import java.text.SimpleDateFormat
@@ -55,6 +57,7 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(
     sessions: List<ChargeSession>,
+    dailyBars: List<DailyHistoryBar>,
     filter: HistoryFilter,
     config: AlarmConfig,
     onSelectFilter: (HistoryFilter) -> Unit,
@@ -70,6 +73,8 @@ fun HistoryScreen(
             HistoryFilter.DISCHARGING -> sessions.filter { !it.isCharging }
         }
     }
+    val totalCharged10d = remember(dailyBars) { dailyBars.sumOf { it.chargedPct } }
+    val totalDischarged10d = remember(dailyBars) { dailyBars.sumOf { it.dischargedPct } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -78,10 +83,59 @@ fun HistoryScreen(
     ) {
         item(key = "history_header") {
             Text(
-                text = "Sessions & Reports",
+                text = "Statistics & History",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
+        }
+
+        // 10-Day Dual-Bar History Chart Card (matching Battery Guru)
+        item(key = "ten_day_chart") {
+            ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("History", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Last 10 days",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    ExpressiveDualBarHistoryChart(bars = dailyBars)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Charged", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$totalCharged10d%", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Discharged", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$totalDischarged10d%", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Sessions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${sessions.size}", style = MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Export Actions Card
@@ -91,34 +145,22 @@ fun HistoryScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Export Diagnostics & Backup",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Text("Export Diagnostics & Backup", style = MaterialTheme.typography.titleMedium)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilledTonalButton(
-                            onClick = onExportPdf,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        FilledTonalButton(onClick = onExportPdf, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("PDF")
                         }
-                        FilledTonalButton(
-                            onClick = onExportCsv,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        FilledTonalButton(onClick = onExportCsv, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.FileDownload, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("CSV")
                         }
-                        FilledTonalButton(
-                            onClick = onExportJson,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        FilledTonalButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.SaveAlt, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("Backup")
@@ -144,12 +186,9 @@ fun HistoryScreen(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Text("No Recorded Sessions Yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "No Recorded Sessions Yet",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "VoltPulse automatically logs every charge and discharge session (2+ minutes or 2%+ span) with peak power, peak temperature, and a 0–100 charge score.",
+                            text = "VoltPulse logs every charge and discharge session (2+ minutes or 2%+ span) with hardware mAh, peak power, peak temp, and a 0–100 charge score.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -244,39 +283,23 @@ private fun ExpandableSessionCard(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Transferred Energy", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${"%.0f".format(session.deltaMah)} mAh", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Avg / Peak Current", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${"%.0f".format(session.avgCurrentMa)} / ${"%.0f".format(session.peakCurrentMa)} mA", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Peak Power", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${"%.1f".format(session.peakWatts)} W", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Temperature Range", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "${BatteryAnalyticsCalculator.formatTemperature(session.minTempC, useFahrenheit)} – ${BatteryAnalyticsCalculator.formatTemperature(session.peakTempC, useFahrenheit)}",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+                    DetailRow("Transferred Energy", "${"%.0f".format(session.deltaMah)} mAh")
+                    DetailRow("Avg / Peak Current", "${"%.0f".format(session.avgCurrentMa)} / ${"%.0f".format(session.peakCurrentMa)} mA")
+                    DetailRow("Peak Power", "${"%.1f".format(session.peakWatts)} W")
+                    DetailRow(
+                        "Temperature Range",
+                        "${BatteryAnalyticsCalculator.formatTemperature(session.minTempC, useFahrenheit)} – ${BatteryAnalyticsCalculator.formatTemperature(session.peakTempC, useFahrenheit)}"
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.labelLarge)
     }
 }

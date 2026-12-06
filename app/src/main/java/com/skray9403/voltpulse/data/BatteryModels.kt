@@ -27,6 +27,32 @@ enum class HealthConfidence(val label: String) {
     VERIFIED("Verified")
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    AMOLED("AMOLED Black")
+}
+
+enum class NotificationPriorityMode(val label: String) {
+    HIGH("High priority"),
+    DEFAULT("Default"),
+    MINIMAL("Minimal")
+}
+
+@Immutable
+data class PixelHardwareHealth(
+    val stateOfHealthPct: Int? = null,
+    val manufacturingDateSec: Long? = null,
+    val firstUsageDateSec: Long? = null,
+    val chargingPolicyLabel: String? = null,
+    val cycleCount: Int? = null,
+    val hasBatteryStatsPermission: Boolean = false
+) {
+    val hasAnyHardwareHealth: Boolean
+        get() = stateOfHealthPct != null || manufacturingDateSec != null || firstUsageDateSec != null || cycleCount != null
+}
+
 @Immutable
 data class BatterySnapshot(
     val level: Int = 0,
@@ -41,6 +67,7 @@ data class BatterySnapshot(
     val systemHealthLabel: String = "Good",
     val chargeCounterMah: Float = 0f,
     val systemCycleCount: Int? = null,
+    val pixelHealth: PixelHardwareHealth = PixelHardwareHealth(),
     val isScreenOn: Boolean = true,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
@@ -93,14 +120,44 @@ data class ChargeSession(
 }
 
 @Immutable
+data class ActiveSessionStats(
+    val isCharging: Boolean = false,
+    val startTimeMs: Long = System.currentTimeMillis(),
+    val durationMs: Long = 0L,
+    val deltaPct: Int = 0,
+    val deltaMah: Float = 0f,
+    val ratePctPerHr: Float = 0f,
+    val avgCurrentMa: Float = 0f,
+    val screenOnMs: Long = 0L,
+    val screenOnMah: Float = 0f,
+    val screenOffMs: Long = 0L,
+    val screenOffMah: Float = 0f,
+    val peakWatts: Float = 0f,
+    val peakTempC: Float = 0f,
+    val currentScore: Int = 100
+)
+
+@Immutable
+data class DailyHistoryBar(
+    val dayLabel: String,
+    val chargedPct: Int,
+    val dischargedPct: Int
+)
+
+@Immutable
 data class BatteryHealthReport(
     val designCapacityMah: Int = 4500,
     val estimatedCapacityMah: Int = 4500,
     val healthPercent: Float = 100f,
     val confidence: HealthConfidence = HealthConfidence.LEARNING,
+    val isHardwareReported: Boolean = false,
     val cycleCount: Float = 0f,
     val wearPerCyclePct: Float = 0f,
     val sessionsAnalyzed: Int = 0,
+    val totalChargedPct: Int = 0,
+    val totalChargedMah: Float = 0f,
+    val lastFullChargeMs: Long? = null,
+    val pixelHealth: PixelHardwareHealth = PixelHardwareHealth(),
     val lastUnplugSummary: ChargeSession? = null
 )
 
@@ -127,7 +184,8 @@ data class AppDrainEntry(
     val foregroundTimeMs: Long,
     val launchCount: Int,
     val estimatedMah: Float,
-    val sharePercent: Float
+    val sharePercent: Float,
+    val drainPctPerHr: Float = 0f
 )
 
 @Immutable
@@ -158,70 +216,99 @@ data class AlarmConfig(
     val useFahrenheit: Boolean = false,
     val persistentNotification: Boolean = true,
     val floatingOverlay: Boolean = false,
-    val chargingScreenEnabled: Boolean = false
+    val chargingScreenEnabled: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val notificationRefreshSec: Int = 2,
+    val notificationPriority: NotificationPriorityMode = NotificationPriorityMode.DEFAULT,
+    val showOnSecureLockscreen: Boolean = true,
+    val dontUpdateScreenOff: Boolean = false,
+    val showActiveIdleStats: Boolean = true,
+    val showScreenStats: Boolean = true,
+    val showSleepStats: Boolean = true,
+    val showDailyTips: Boolean = true,
+    val resetUsageOnUnplug: Boolean = false,
+    val excludeFromRecents: Boolean = false,
+    val lockPortrait: Boolean = false,
+    val fullChargingReminder: Boolean = true,
+    val startAfterBoot: Boolean = true
 )
 
 object BatteryAnalyticsCalculator {
 
-    /**
-     * Computes a 0..100 charge session score modeled on Battery Guru's health scoring:
-     * penalizes charging above 85% / 95%, elevated thermal stress (>38°C / >42°C), and extreme trickle heat.
-     */
     fun computeChargeScore(
         endLevel: Int,
         peakTempC: Float,
         peakWatts: Float
     ): Int {
         var score = 100f
-        if (endLevel > 85) {
-            score -= (endLevel - 85) * 1.1f
-        }
-        if (endLevel >= 98) {
-            score -= 6f
-        }
-        if (peakTempC > 37f) {
-            score -= (peakTempC - 37f) * 3.5f
-        }
-        if (peakTempC > 43f) {
-            score -= 10f
-        }
-        if (peakWatts > 45f && peakTempC > 40f) {
-            score -= 6f
-        }
+        if (endLevel > 85) score -= (endLevel - 85) * 1.1f
+        if (endLevel >= 98) score -= 6f
+        if (peakTempC > 37f) score -= (peakTempC - 37f) * 3.5f
+        if (peakTempC > 43f) score -= 10f
+        if (peakWatts > 45f && peakTempC > 40f) score -= 6f
         return score.roundToInt().coerceIn(0, 100)
     }
 
     /**
-     * Estimates full battery capacity from charging sessions with >= 15% delta and valid mAh integration.
+     * Prioritizes Pixel / Android 14-17 internal Hardware State of Health (SOH %) when exposed by the
+     * device HAL, and automatically falls back to session-based mAh integration on phones without SOH HAL.
      */
     fun estimateHealthReport(
         designCapacityMah: Int,
         sessions: List<ChargeSession>,
-        systemCycleCount: Int?
+        systemCycleCount: Int?,
+        pixelHealth: PixelHardwareHealth = PixelHardwareHealth()
     ): BatteryHealthReport {
-        val validCharging = sessions.filter {
-            it.isCharging && it.levelDelta >= 15 && it.deltaMah > 100f
-        }
-        val totalChargedPct = sessions
-            .filter { it.isCharging && it.levelDelta > 0 }
-            .sumOf { it.levelDelta }
+        val chargingSessions = sessions.filter { it.isCharging && it.levelDelta > 0 }
+        val validCharging = chargingSessions.filter { it.levelDelta >= 15 && it.deltaMah > 100f }
+        val totalChargedPct = chargingSessions.sumOf { it.levelDelta }
+        val totalChargedMah = chargingSessions.sumOf { it.deltaMah.toDouble() }.toFloat()
+        val lastFullChargeMs = chargingSessions.firstOrNull { it.endLevel >= 98 }?.endTimeMs
         val calculatedCycles = totalChargedPct / 100f
-        val effectiveCycles = systemCycleCount?.toFloat() ?: calculatedCycles
+        val effectiveCycles = (pixelHealth.cycleCount ?: systemCycleCount)?.toFloat() ?: calculatedCycles
 
+        // 1. Hardware Fuel-Gauge SOH path (Pixel 8a / Android 14-17 HAL)
+        val hwSoh = pixelHealth.stateOfHealthPct
+        if (hwSoh != null && hwSoh in 40..105) {
+            val estMah = ((designCapacityMah * hwSoh) / 100f).roundToInt()
+            val totalWear = (100f - hwSoh).coerceAtLeast(0f)
+            val wearPerCycle = if (effectiveCycles >= 1f) totalWear / effectiveCycles else 0f
+            return BatteryHealthReport(
+                designCapacityMah = designCapacityMah,
+                estimatedCapacityMah = estMah,
+                healthPercent = hwSoh.toFloat(),
+                confidence = HealthConfidence.VERIFIED,
+                isHardwareReported = true,
+                cycleCount = effectiveCycles,
+                wearPerCyclePct = wearPerCycle,
+                sessionsAnalyzed = validCharging.size,
+                totalChargedPct = totalChargedPct,
+                totalChargedMah = totalChargedMah,
+                lastFullChargeMs = lastFullChargeMs,
+                pixelHealth = pixelHealth,
+                lastUnplugSummary = chargingSessions.firstOrNull()
+            )
+        }
+
+        // 2. Fallback: Session-based mAh integration for non-Pixel / non-HAL devices
         if (validCharging.isEmpty()) {
             return BatteryHealthReport(
                 designCapacityMah = designCapacityMah,
                 estimatedCapacityMah = designCapacityMah,
                 healthPercent = 100f,
                 confidence = HealthConfidence.LEARNING,
+                isHardwareReported = false,
                 cycleCount = effectiveCycles,
                 wearPerCyclePct = 0f,
                 sessionsAnalyzed = 0,
-                lastUnplugSummary = sessions.firstOrNull { it.isCharging }
+                totalChargedPct = totalChargedPct,
+                totalChargedMah = totalChargedMah,
+                lastFullChargeMs = lastFullChargeMs,
+                pixelHealth = pixelHealth,
+                lastUnplugSummary = chargingSessions.firstOrNull()
             )
         }
 
-        // Weighted average giving higher weight to wider percentage spans
         var weightedSum = 0f
         var weightTotal = 0f
         validCharging.take(25).forEach { session ->
@@ -249,31 +336,27 @@ object BatteryAnalyticsCalculator {
             estimatedCapacityMah = estimatedMah,
             healthPercent = healthPct,
             confidence = confidence,
+            isHardwareReported = false,
             cycleCount = effectiveCycles,
             wearPerCyclePct = wearPerCycle,
             sessionsAnalyzed = validCharging.size,
-            lastUnplugSummary = sessions.firstOrNull { it.isCharging }
+            totalChargedPct = totalChargedPct,
+            totalChargedMah = totalChargedMah,
+            lastFullChargeMs = lastFullChargeMs,
+            pixelHealth = pixelHealth,
+            lastUnplugSummary = chargingSessions.firstOrNull()
         )
     }
 
-    fun estimateTimeToFullMs(
-        level: Int,
-        estimatedCapacityMah: Int,
-        currentMa: Float
-    ): Long {
+    fun estimateTimeToFullMs(level: Int, estimatedCapacityMah: Int, currentMa: Float): Long {
         if (level >= 100 || currentMa <= 40f) return 0L
         val remainingMah = estimatedCapacityMah * ((100 - level) / 100f)
         val hours = remainingMah / abs(currentMa)
-        // Account for CC-CV taper above 80%
         val taperFactor = if (level < 80) 1.12f else 1.35f
         return (hours * taperFactor * 3_600_000L).toLong().coerceAtLeast(0L)
     }
 
-    fun estimateRemainingDischargeMs(
-        level: Int,
-        estimatedCapacityMah: Int,
-        avgDrainMa: Float
-    ): Long {
+    fun estimateRemainingDischargeMs(level: Int, estimatedCapacityMah: Int, avgDrainMa: Float): Long {
         if (level <= 0 || abs(avgDrainMa) <= 15f) return 0L
         val remainingMah = estimatedCapacityMah * (level / 100f)
         val hours = remainingMah / abs(avgDrainMa)
@@ -283,9 +366,9 @@ object BatteryAnalyticsCalculator {
     fun formatTemperature(tempC: Float, useFahrenheit: Boolean): String {
         return if (useFahrenheit) {
             val f = tempC * 9f / 5f + 32f
-            String.format("%.1f°F", f)
+            String.format(java.util.Locale.US, "%.1f°F", f)
         } else {
-            String.format("%.1f°C", tempC)
+            String.format(java.util.Locale.US, "%.1f°C", tempC)
         }
     }
 

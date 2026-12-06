@@ -1,7 +1,10 @@
 package com.skray9403.voltpulse
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,9 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -25,28 +25,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Favorite
@@ -56,25 +44,22 @@ import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -95,7 +80,7 @@ private enum class VoltTab(val label: String, val icon: ImageVector) {
     HEALTH("Health", Icons.Rounded.Favorite),
     USAGE("Usage", Icons.Rounded.PieChart),
     HISTORY("History", Icons.Rounded.History),
-    ALARMS("Alarms", Icons.Rounded.NotificationsActive)
+    ALARMS("Settings", Icons.Rounded.NotificationsActive)
 }
 
 class MainActivity : ComponentActivity() {
@@ -114,13 +99,30 @@ class MainActivity : ComponentActivity() {
         ensureMonitoringService()
 
         setContent {
-            VoltPulseTheme {
+            val config by viewModel.config.collectAsStateWithLifecycle()
+
+            LaunchedEffect(config.lockPortrait) {
+                @SuppressLint("SourceLockedOrientationActivity")
+                requestedOrientation = if (config.lockPortrait) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
+
+            LaunchedEffect(config.excludeFromRecents) {
+                val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
+                am?.appTasks?.firstOrNull()?.setExcludeFromRecents(config.excludeFromRecents)
+            }
+
+            VoltPulseTheme(themeMode = config.themeMode) {
                 VoltPulseRootApp(
                     viewModel = viewModel,
                     onRequestUsagePermission = {
                         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                     },
-                    onToggleOverlay = { handleOverlayToggle() }
+                    onToggleOverlay = { handleOverlayToggle() },
+                    onOpenSystemNotificationSettings = { openSystemNotificationSettings() }
                 )
             }
         }
@@ -153,6 +155,17 @@ class MainActivity : ComponentActivity() {
         }
         viewModel.updateConfig { it.copy(floatingOverlay = !current) }
     }
+
+    private fun openSystemNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+        startActivity(intent)
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -160,21 +173,27 @@ class MainActivity : ComponentActivity() {
 private fun VoltPulseRootApp(
     viewModel: VoltPulseViewModel,
     onRequestUsagePermission: () -> Unit,
-    onToggleOverlay: () -> Unit
+    onToggleOverlay: () -> Unit,
+    onOpenSystemNotificationSettings: () -> Unit
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val samples by viewModel.samples.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val dailyBars by viewModel.dailyBars.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val health by viewModel.health.collectAsStateWithLifecycle()
     val sleepMetrics by viewModel.sleepMetrics.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val usage by viewModel.usage.collectAsStateWithLifecycle()
     val selectedMetric by viewModel.selectedMetric.collectAsStateWithLifecycle()
+    val chartWindow by viewModel.chartWindow.collectAsStateWithLifecycle()
+    val usageWindow by viewModel.usageWindow.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
     val showChargingScreen by viewModel.showChargingScreen.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val activeTab = VoltTab.entries[selectedTabIndex]
+    val haptic = LocalHapticFeedback.current
 
     if (selectedTabIndex != 0 && !showChargingScreen) {
         PredictiveBackHandler { progress ->
@@ -186,24 +205,41 @@ private fun VoltPulseRootApp(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isExpanded = maxWidth >= 600.dp
-            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isExpanded = maxWidth >= 600.dp
+        val spatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val effectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-            val contentPadding = PaddingValues(
+        Scaffold(
+            bottomBar = {
+                if (!isExpanded) {
+                    // Standard docked Material 3 NavigationBar (no floating bar)
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 0.dp
+                    ) {
+                        VoltTab.entries.forEachIndexed { idx, tab ->
+                            NavigationBarItem(
+                                selected = idx == selectedTabIndex,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedTabIndex = idx
+                                },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val listPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = statusTop + 14.dp,
-                bottom = if (isExpanded) navBottom + 24.dp else navBottom + 104.dp
+                top = innerPadding.calculateTopPadding() + 12.dp,
+                bottom = innerPadding.calculateBottomPadding() + 16.dp
             )
-
-            val spatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-            val effectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isExpanded) {
@@ -216,7 +252,10 @@ private fun VoltPulseRootApp(
                         VoltTab.entries.forEachIndexed { idx, tab ->
                             NavigationRailItem(
                                 selected = idx == selectedTabIndex,
-                                onClick = { selectedTabIndex = idx },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedTabIndex = idx
+                                },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) }
                             )
@@ -240,171 +279,71 @@ private fun VoltPulseRootApp(
                             VoltTab.MONITOR -> MonitorScreen(
                                 snapshot = snapshot,
                                 samples = samples,
+                                activeSession = activeSession,
                                 health = health,
                                 sleepMetrics = sleepMetrics,
                                 config = config,
                                 selectedMetric = selectedMetric,
+                                chartWindow = chartWindow,
                                 onSelectMetric = viewModel::selectChartMetric,
+                                onSelectWindow = viewModel::selectChartWindow,
                                 onOpenChargingScreen = { viewModel.toggleChargingScreenPreview(true) },
-                                onToggleOverlay = onToggleOverlay,
-                                contentPadding = contentPadding
+                                onDismissTip = { viewModel.updateConfig { it.copy(showDailyTips = false) } },
+                                contentPadding = listPadding
                             )
                             VoltTab.HEALTH -> HealthScreen(
                                 health = health,
                                 snapshot = snapshot,
+                                sessions = sessions,
                                 config = config,
-                                onToggleDualCell = { enabled ->
-                                    viewModel.updateConfig { it.copy(dualCellBattery = enabled) }
-                                },
-                                contentPadding = contentPadding
+                                onUpdateConfig = viewModel::updateConfig,
+                                contentPadding = listPadding
                             )
                             VoltTab.USAGE -> UsageScreen(
                                 usage = usage,
                                 sleepMetrics = sleepMetrics,
+                                usageWindow = usageWindow,
+                                onSelectUsageWindow = viewModel::selectUsageWindow,
                                 onRequestUsagePermission = onRequestUsagePermission,
                                 onRefresh = viewModel::refreshUsage,
-                                contentPadding = contentPadding
+                                contentPadding = listPadding
                             )
                             VoltTab.HISTORY -> HistoryScreen(
                                 sessions = sessions,
+                                dailyBars = dailyBars,
                                 filter = historyFilter,
                                 config = config,
                                 onSelectFilter = viewModel::selectHistoryFilter,
                                 onExportPdf = viewModel::exportPdfReport,
                                 onExportCsv = viewModel::exportCsv,
                                 onExportJson = viewModel::exportJsonBackup,
-                                contentPadding = contentPadding
+                                contentPadding = listPadding
                             )
                             VoltTab.ALARMS -> AlarmsSettingsScreen(
                                 config = config,
                                 onUpdateConfig = viewModel::updateConfig,
                                 onToggleOverlayPermission = onToggleOverlay,
-                                contentPadding = contentPadding
+                                onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+                                contentPadding = listPadding
                             )
                         }
                     }
-
-                    // Persistent Floating Material 3 Expressive Pill Dock (Compact / Phone)
-                    if (!isExpanded) {
-                        ExpressiveFloatingNavDock(
-                            selectedIndex = selectedTabIndex,
-                            onSelect = { selectedTabIndex = it },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 14.dp)
-                                .padding(bottom = navBottom + 12.dp)
-                        )
-                    }
                 }
-            }
-
-            // Full-Screen Ambient Charging Overlay with Expressive Scale+Fade
-            AnimatedVisibility(
-                visible = showChargingScreen,
-                enter = scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.92f) +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.92f) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-            ) {
-                AmbientChargingScreen(
-                    snapshot = snapshot,
-                    config = config,
-                    onDismiss = { viewModel.toggleChargingScreenPreview(false) }
-                )
             }
         }
-    }
-}
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ExpressiveFloatingNavDock(
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp,
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = showChargingScreen,
+            enter = scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.92f) +
+                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.92f) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
-            VoltTab.entries.forEachIndexed { idx, tab ->
-                val isSelected = idx == selectedIndex
-                val interaction = remember { MutableInteractionSource() }
-                val isPressed by interaction.collectIsPressedAsState()
-
-                val pillBg by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "dock_pill_bg"
-                )
-                val iconTint by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "dock_tint"
-                )
-                val pressScale by animateFloatAsState(
-                    targetValue = if (isPressed) 0.91f else 1f,
-                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "dock_press"
-                )
-                val corner by animateDpAsState(
-                    targetValue = if (isSelected) 28.dp else 16.dp,
-                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "dock_corner"
-                )
-                val slotWeight by animateFloatAsState(
-                    targetValue = if (isSelected) 1.25f else 1f,
-                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "dock_weight"
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(slotWeight)
-                        .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
-                        }
-                        .clip(RoundedCornerShape(corner))
-                        .background(pillBg)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null
-                        ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(idx)
-                        }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    Spacer(Modifier.size(2.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = iconTint,
-                        maxLines = 1
-                    )
-                }
-            }
+            AmbientChargingScreen(
+                snapshot = snapshot,
+                config = config,
+                onDismiss = { viewModel.toggleChargingScreenPreview(false) }
+            )
         }
     }
 }
