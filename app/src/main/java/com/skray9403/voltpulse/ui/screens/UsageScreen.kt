@@ -52,7 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import android.util.LruCache
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,11 +201,7 @@ fun UsageScreen(
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                     label = "app_share_${app.packageName}"
                 )
-                val iconBitmap = remember(app.packageName) {
-                    runCatching {
-                        context.packageManager.getApplicationIcon(app.packageName).toBitmap(72, 72).asImageBitmap()
-                    }.getOrNull()
-                }
+                val iconBitmap = rememberAppIcon(app.packageName, 72)
                 ExpressiveSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -352,11 +353,7 @@ fun UsageScreen(
     // App Battery Detail Sheet
     val appDetail = selectedApp
     if (appDetail != null) {
-        val detailIcon = remember(appDetail.packageName) {
-            runCatching {
-                context.packageManager.getApplicationIcon(appDetail.packageName).toBitmap(96, 96).asImageBitmap()
-            }.getOrNull()
-        }
+        val detailIcon = rememberAppIcon(appDetail.packageName, 96)
         ModalBottomSheet(
             onDismissRequest = {
                 selectedApp = null
@@ -533,11 +530,7 @@ fun UsageScreen(
     // Wakelock Control & Revocation Sheet
     val wlDetail = selectedWakelock
     if (wlDetail != null) {
-        val wlIcon = remember(wlDetail.packageName) {
-            runCatching {
-                context.packageManager.getApplicationIcon(wlDetail.packageName).toBitmap(96, 96).asImageBitmap()
-            }.getOrNull()
-        }
+        val wlIcon = rememberAppIcon(wlDetail.packageName, 96)
         val displayApp = wlDetail.appName.ifBlank { wlDetail.packageName }
         ModalBottomSheet(
             onDismissRequest = {
@@ -782,11 +775,7 @@ private fun WakelockRowCard(
 ) {
     val context = LocalContext.current
     val displayApp = wl.appName.ifBlank { wl.packageName }
-    val iconBitmap = remember(wl.packageName) {
-        runCatching {
-            context.packageManager.getApplicationIcon(wl.packageName).toBitmap(64, 64).asImageBitmap()
-        }.getOrNull()
-    }
+    val iconBitmap = rememberAppIcon(wl.packageName, 64)
     ExpressiveSurfaceCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -941,4 +930,29 @@ private fun SheetMetricCard(
 private fun copyToClipboard(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+private val appIconCache = LruCache<String, ImageBitmap>(64)
+
+@Composable
+private fun rememberAppIcon(packageName: String, sizePx: Int): ImageBitmap? {
+    val context = LocalContext.current
+    val cached = appIconCache.get(packageName)
+    val state by produceState<ImageBitmap?>(initialValue = cached, key1 = packageName) {
+        if (value == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.packageManager
+                        .getApplicationIcon(packageName)
+                        .toBitmap(sizePx, sizePx)
+                        .asImageBitmap()
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                appIconCache.put(packageName, loaded)
+                value = loaded
+            }
+        }
+    }
+    return state
 }

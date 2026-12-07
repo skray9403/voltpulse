@@ -117,7 +117,9 @@ class BatteryMonitorEngine(
             addAction(Intent.ACTION_SCREEN_OFF)
         }
         val sticky = appContext.registerReceiver(receiver, filter)
-        if (sticky != null) sampleNow(sticky)
+        if (sticky != null) {
+            scope.launch { sampleNow(sticky) }
+        }
 
         scope.launch {
             reloadFromDb()

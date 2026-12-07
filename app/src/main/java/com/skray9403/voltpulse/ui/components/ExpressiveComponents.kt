@@ -469,6 +469,9 @@ fun ExpressiveTelemetryChart(
             return
         }
 
+        val gridDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
+        val chartPath = remember { Path() }
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -498,7 +501,7 @@ fun ExpressiveTelemetryChart(
         ) {
             val w = size.width
             val h = size.height
-            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            val dash = gridDash
 
             for (i in 0..3) {
                 val y = h * (i / 3f)
@@ -518,7 +521,8 @@ fun ExpressiveTelemetryChart(
                 Offset(x, y)
             }
 
-            val path = Path().apply {
+            chartPath.reset()
+            val path = chartPath.apply {
                 moveTo(points.first().x, points.first().y)
                 for (i in 1 until points.size) {
                     val prev = points[i - 1]
