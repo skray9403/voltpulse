@@ -6,6 +6,6 @@ HSPLcom/skray9403/voltpulse/data/BatteryMonitorEngine;->sampleNow(Landroid/conte
 HSPLcom/skray9403/voltpulse/data/SettingsStore;-><init>(Landroid/content/Context;)V
 HSPLcom/skray9403/voltpulse/data/BatteryDatabase;-><init>(Landroid/content/Context;)V
 HSPLcom/skray9403/voltpulse/ui/VoltPulseViewModel;-><init>(Landroid/app/Application;)V
-PLcom/skray9403/voltpulse/ui/theme/VoltPulseThemeKt;
-PLcom/skray9403/voltpulse/ui/screens/MonitorScreenKt;
-PLcom/skray9403/voltpulse/ui/components/ExpressiveComponentsKt;
+Lcom/skray9403/voltpulse/ui/theme/VoltPulseThemeKt;
+Lcom/skray9403/voltpulse/ui/screens/MonitorScreenKt;
+Lcom/skray9403/voltpulse/ui/components/ExpressiveComponentsKt;
