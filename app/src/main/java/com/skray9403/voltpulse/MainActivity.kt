@@ -204,6 +204,7 @@ private fun VoltPulseRootApp(
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
     val showChargingScreen by viewModel.showChargingScreen.collectAsStateWithLifecycle()
     val detailMetric by viewModel.detailMetric.collectAsStateWithLifecycle()
+    val wakelockFeedback by viewModel.wakelockActionFeedback.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val activeTab = VoltTab.entries[selectedTabIndex]
@@ -319,9 +320,14 @@ private fun VoltPulseRootApp(
                                 usage = usage,
                                 sleepMetrics = sleepMetrics,
                                 usageWindow = usageWindow,
+                                wakelockFeedback = wakelockFeedback,
                                 onSelectUsageWindow = viewModel::selectUsageWindow,
                                 onRequestUsagePermission = onRequestUsagePermission,
                                 onOpenAppInfo = onOpenAppInfo,
+                                onRevokeWakelock = viewModel::revokeWakelock,
+                                onRestoreWakelock = viewModel::restoreWakelock,
+                                onForceStopApp = viewModel::forceStopApp,
+                                onClearWakelockFeedback = viewModel::clearWakelockFeedback,
                                 onRefresh = viewModel::refreshUsage,
                                 contentPadding = listPadding
                             )

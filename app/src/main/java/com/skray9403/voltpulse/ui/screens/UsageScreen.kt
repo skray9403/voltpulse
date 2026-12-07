@@ -1,5 +1,9 @@
 package com.skray9403.voltpulse.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -34,9 +42,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +64,8 @@ import com.skray9403.voltpulse.data.AppDrainEntry
 import com.skray9403.voltpulse.data.BatteryAnalyticsCalculator
 import com.skray9403.voltpulse.data.SleepMetrics
 import com.skray9403.voltpulse.data.UsageSnapshot
+import com.skray9403.voltpulse.data.WakelockActionResult
+import com.skray9403.voltpulse.data.WakelockEntry
 import com.skray9403.voltpulse.ui.UsageWindow
 import com.skray9403.voltpulse.ui.components.ExpressiveMetricTile
 import com.skray9403.voltpulse.ui.components.ExpressiveSegmentedBar
@@ -65,16 +78,28 @@ fun UsageScreen(
     usage: UsageSnapshot,
     sleepMetrics: SleepMetrics,
     usageWindow: UsageWindow,
+    wakelockFeedback: WakelockActionResult?,
     onSelectUsageWindow: (UsageWindow) -> Unit,
     onRequestUsagePermission: () -> Unit,
     onOpenAppInfo: (String) -> Unit,
+    onRevokeWakelock: (String) -> Unit,
+    onRestoreWakelock: (String) -> Unit,
+    onForceStopApp: (String) -> Unit,
+    onClearWakelockFeedback: () -> Unit,
     onRefresh: () -> Unit,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
     val totalLaunches = remember(usage.apps) { usage.apps.sumOf { it.launchCount } }
     var selectedApp by remember { mutableStateOf<AppDrainEntry?>(null) }
+    var selectedWakelock by remember { mutableStateOf<WakelockEntry?>(null) }
     var showDrainSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(wakelockFeedback) {
+        if (wakelockFeedback != null && !wakelockFeedback.executedDirectly) {
+            copyToClipboard(context, "VoltPulse ADB Command", wakelockFeedback.adbCommand)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -107,7 +132,7 @@ fun UsageScreen(
             )
         }
 
-        // Overview Grid (tap either tile to inspect full Drain & Deep Sleep Breakdown)
+        // Overview Grid (tap either tile to inspect full Drain & Deep Sleep Breakdown + Held Awake Culprits)
         item(key = "drain_overview") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -261,10 +286,10 @@ fun UsageScreen(
             }
         }
 
-        // Wakelocks Section
+        // Wakelocks & Held Awake Attribution Section
         item(key = "wakelocks_header") {
             Text(
-                text = "Wakelocks & Deep Sleep Attribution",
+                text = "Wakelocks & Held Awake Attribution",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -272,58 +297,56 @@ fun UsageScreen(
 
         if (!usage.hasDumpPermission) {
             item(key = "wakelock_adb_card") {
+                val dumpCmd = "adb shell pm grant ${context.packageName} android.permission.DUMP"
                 ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Optional ADB / Shizuku Grant", style = MaterialTheme.typography.titleMedium)
+                        Text("Unlock App Wakelock Attribution", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Run once via ADB or Shizuku to unlock kernel & partial wakelocks:",
+                            text = "Grant DUMP once via ADB or Shizuku to identify which exact app is holding your phone awake and revoke its wakelock:",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "adb shell pm grant com.skray9403.voltpulse.debug android.permission.DUMP",
+                            text = dumpCmd,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        FilledTonalButton(
+                            onClick = {
+                                copyToClipboard(context, "VoltPulse DUMP Command", dumpCmd)
+                                Toast.makeText(context, "ADB grant command copied", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy ADB Grant Command")
+                        }
                     }
                 }
             }
-        } else {
-            items(usage.wakelocks, key = { "${it.name}_${it.count}" }) { wl ->
-                ExpressiveSurfaceCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = wl.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${wl.count} wakeups",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = BatteryAnalyticsCalculator.formatDuration(wl.durationMs),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
+        } else if (usage.wakelocks.isEmpty()) {
+            item(key = "wakelocks_empty") {
+                ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "No partial or active wakelocks detected in the current charge cycle.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
                 }
+            }
+        } else {
+            items(usage.wakelocks, key = { "${it.packageName}_${it.name}_${it.isActiveNow}" }) { wl ->
+                WakelockRowCard(
+                    wl = wl,
+                    onClick = {
+                        onClearWakelockFeedback()
+                        selectedWakelock = wl
+                    }
+                )
             }
         }
     }
@@ -431,12 +454,173 @@ fun UsageScreen(
                     Text("Open Android App Battery Settings")
                 }
 
+                FilledTonalButton(
+                    onClick = { onRevokeWakelock(appDetail.packageName) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Block, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Revoke WAKE_LOCK (AppOps)")
+                }
+
+                if (wakelockFeedback != null) {
+                    WakelockFeedbackCard(wakelockFeedback)
+                }
+
                 Spacer(Modifier.height(16.dp))
             }
         }
     }
 
-    // Drain & Deep Sleep Breakdown Sheet
+    // Wakelock Control & Revocation Sheet
+    val wlDetail = selectedWakelock
+    if (wlDetail != null) {
+        val wlIcon = remember(wlDetail.packageName) {
+            runCatching {
+                context.packageManager.getApplicationIcon(wlDetail.packageName).toBitmap(96, 96).asImageBitmap()
+            }.getOrNull()
+        }
+        val displayApp = wlDetail.appName.ifBlank { wlDetail.packageName }
+        ModalBottomSheet(
+            onDismissRequest = {
+                selectedWakelock = null
+                onClearWakelockFeedback()
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (wlIcon != null) {
+                        Image(
+                            bitmap = wlIcon,
+                            contentDescription = displayApp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = displayApp,
+                            modifier = Modifier.size(44.dp),
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = displayApp,
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (wlDetail.isActiveNow) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = "ACTIVE",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${wlDetail.packageName}${if (wlDetail.uid > 0) " • UID ${wlDetail.uid}" else ""}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SheetMetricCard(
+                        label = "Wakelock Tag",
+                        value = wlDetail.name,
+                        sub = if (wlDetail.isActiveNow) "Holding CPU awake now" else "${wlDetail.count} wakeups",
+                        modifier = Modifier.weight(1f)
+                    )
+                    SheetMetricCard(
+                        label = "Held Awake",
+                        value = BatteryAnalyticsCalculator.formatDuration(wlDetail.durationMs),
+                        sub = "Since last unplug",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        selectedWakelock = null
+                        onOpenAppInfo(wlDetail.packageName)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Restrict / Force Stop in Android Settings")
+                }
+
+                FilledTonalButton(
+                    onClick = { onRevokeWakelock(wlDetail.packageName) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Block, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Revoke WAKE_LOCK (AppOps)")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onForceStopApp(wlDetail.packageName) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Force Stop")
+                    }
+                    OutlinedButton(
+                        onClick = { onRestoreWakelock(wlDetail.packageName) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Restore")
+                    }
+                }
+
+                if (wakelockFeedback != null) {
+                    WakelockFeedbackCard(wakelockFeedback)
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Drain & Deep Sleep Breakdown Sheet (now includes Top Held-Awake Culprits)
     if (showDrainSheet) {
         ModalBottomSheet(
             onDismissRequest = { showDrainSheet = false },
@@ -504,7 +688,157 @@ fun UsageScreen(
                     }
                 }
 
+                if (usage.wakelocks.isNotEmpty()) {
+                    Text(
+                        text = "Top Held-Awake Apps (Tap to Revoke)",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    usage.wakelocks.take(3).forEach { wl ->
+                        WakelockRowCard(
+                            wl = wl,
+                            onClick = {
+                                showDrainSheet = false
+                                onClearWakelockFeedback()
+                                selectedWakelock = wl
+                            }
+                        )
+                    }
+                } else if (!usage.hasDumpPermission) {
+                    Text(
+                        text = "Tip: Grant DUMP via ADB/Shizuku in the Wakelocks section below to see which exact app held your phone awake.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakelockRowCard(
+    wl: WakelockEntry,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val displayApp = wl.appName.ifBlank { wl.packageName }
+    val iconBitmap = remember(wl.packageName) {
+        runCatching {
+            context.packageManager.getApplicationIcon(wl.packageName).toBitmap(64, 64).asImageBitmap()
+        }.getOrNull()
+    }
+    ExpressiveSurfaceCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = displayApp,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Apps,
+                    contentDescription = displayApp,
+                    modifier = Modifier.size(34.dp),
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = displayApp,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (wl.isActiveNow) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                text = "ACTIVE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "${wl.name} • ${wl.count} wakeups",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = BatteryAnalyticsCalculator.formatDuration(wl.durationMs),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (wl.isActiveNow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Manage wakelock",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakelockFeedbackCard(feedback: WakelockActionResult) {
+    ExpressiveSurfaceCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = if (feedback.executedDirectly) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = feedback.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (feedback.executedDirectly) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                }
+            )
+            if (!feedback.executedDirectly) {
+                Text(
+                    text = feedback.adbCommand,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
@@ -531,7 +865,9 @@ private fun SheetMetricCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = sub,
@@ -542,4 +878,9 @@ private fun SheetMetricCard(
             )
         }
     }
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
 }

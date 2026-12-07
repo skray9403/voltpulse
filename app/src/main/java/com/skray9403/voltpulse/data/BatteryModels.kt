@@ -192,8 +192,18 @@ data class AppDrainEntry(
 data class WakelockEntry(
     val name: String,
     val packageName: String,
+    val appName: String = "",
+    val uid: Int = -1,
     val durationMs: Long,
-    val count: Int
+    val count: Int,
+    val isActiveNow: Boolean = false
+)
+
+@Immutable
+data class WakelockActionResult(
+    val executedDirectly: Boolean,
+    val message: String,
+    val adbCommand: String
 )
 
 @Immutable

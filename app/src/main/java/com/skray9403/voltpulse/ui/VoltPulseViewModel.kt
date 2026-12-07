@@ -13,6 +13,7 @@ import com.skray9403.voltpulse.data.DailyHistoryBar
 import com.skray9403.voltpulse.data.SleepMetrics
 import com.skray9403.voltpulse.data.TelemetrySample
 import com.skray9403.voltpulse.data.UsageSnapshot
+import com.skray9403.voltpulse.data.WakelockActionResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +102,9 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
     private val _detailMetric = MutableStateFlow<TelemetryChartMetric?>(null)
     val detailMetric: StateFlow<TelemetryChartMetric?> = _detailMetric.asStateFlow()
 
+    private val _wakelockActionFeedback = MutableStateFlow<WakelockActionResult?>(null)
+    val wakelockActionFeedback: StateFlow<WakelockActionResult?> = _wakelockActionFeedback.asStateFlow()
+
     init {
         refreshUsage()
     }
@@ -142,6 +146,34 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 windowDays = _usageWindow.value.days
             )
         }
+    }
+
+    fun revokeWakelock(packageName: String) {
+        viewModelScope.launch {
+            val res = app.usageRepository.revokeWakelock(packageName)
+            _wakelockActionFeedback.value = res
+            if (res.executedDirectly) refreshUsage()
+        }
+    }
+
+    fun restoreWakelock(packageName: String) {
+        viewModelScope.launch {
+            val res = app.usageRepository.restoreWakelock(packageName)
+            _wakelockActionFeedback.value = res
+            if (res.executedDirectly) refreshUsage()
+        }
+    }
+
+    fun forceStopApp(packageName: String) {
+        viewModelScope.launch {
+            val res = app.usageRepository.forceStopPackage(packageName)
+            _wakelockActionFeedback.value = res
+            if (res.executedDirectly) refreshUsage()
+        }
+    }
+
+    fun clearWakelockFeedback() {
+        _wakelockActionFeedback.value = null
     }
 
     fun updateConfig(transform: (AlarmConfig) -> AlarmConfig) {
