@@ -31,7 +31,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            isProfileable = false
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -55,11 +54,6 @@ android {
         buildConfig = true
     }
 
-    composeCompiler {
-        includeSourceInformation = false
-        includeTraceMarkers = false
-    }
-
     packaging {
         resources {
             excludes += setOf(
@@ -77,6 +71,11 @@ android {
     vcsInfo {
         include = false
     }
+}
+
+composeCompiler {
+    includeSourceInformation = false
+    includeTraceMarkers = false
 }
 
 dependencies {
