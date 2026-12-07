@@ -54,6 +54,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -65,12 +67,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skray9403.voltpulse.service.BatteryMonitorService
+import com.skray9403.voltpulse.ui.TelemetryChartMetric
 import com.skray9403.voltpulse.ui.VoltPulseViewModel
 import com.skray9403.voltpulse.ui.screens.AlarmsSettingsScreen
 import com.skray9403.voltpulse.ui.screens.AmbientChargingScreen
 import com.skray9403.voltpulse.ui.screens.HealthScreen
 import com.skray9403.voltpulse.ui.screens.HistoryScreen
 import com.skray9403.voltpulse.ui.screens.MonitorScreen
+import com.skray9403.voltpulse.ui.screens.TelemetryDetailScreen
 import com.skray9403.voltpulse.ui.screens.UsageScreen
 import com.skray9403.voltpulse.ui.theme.VoltPulseTheme
 import kotlin.coroutines.cancellation.CancellationException
@@ -120,6 +124,14 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onRequestUsagePermission = {
                         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    },
+                    onOpenAppInfo = { pkg ->
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$pkg")
+                            )
+                        )
                     },
                     onToggleOverlay = { handleOverlayToggle() },
                     onOpenSystemNotificationSettings = { openSystemNotificationSettings() }
@@ -173,6 +185,7 @@ class MainActivity : ComponentActivity() {
 private fun VoltPulseRootApp(
     viewModel: VoltPulseViewModel,
     onRequestUsagePermission: () -> Unit,
+    onOpenAppInfo: (String) -> Unit,
     onToggleOverlay: () -> Unit,
     onOpenSystemNotificationSettings: () -> Unit
 ) {
@@ -190,12 +203,13 @@ private fun VoltPulseRootApp(
     val usageWindow by viewModel.usageWindow.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
     val showChargingScreen by viewModel.showChargingScreen.collectAsStateWithLifecycle()
+    val detailMetric by viewModel.detailMetric.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val activeTab = VoltTab.entries[selectedTabIndex]
     val haptic = LocalHapticFeedback.current
 
-    if (selectedTabIndex != 0 && !showChargingScreen) {
+    if (selectedTabIndex != 0 && !showChargingScreen && detailMetric == null) {
         PredictiveBackHandler { progress ->
             try {
                 progress.collect { }
@@ -287,6 +301,8 @@ private fun VoltPulseRootApp(
                                 chartWindow = chartWindow,
                                 onSelectMetric = viewModel::selectChartMetric,
                                 onSelectWindow = viewModel::selectChartWindow,
+                                onOpenMetricDetail = viewModel::openTelemetryDetail,
+                                onOpenHealthTab = { selectedTabIndex = VoltTab.HEALTH.ordinal },
                                 onOpenChargingScreen = { viewModel.toggleChargingScreenPreview(true) },
                                 onDismissTip = { viewModel.updateConfig { it.copy(showDailyTips = false) } },
                                 contentPadding = listPadding
@@ -305,6 +321,7 @@ private fun VoltPulseRootApp(
                                 usageWindow = usageWindow,
                                 onSelectUsageWindow = viewModel::selectUsageWindow,
                                 onRequestUsagePermission = onRequestUsagePermission,
+                                onOpenAppInfo = onOpenAppInfo,
                                 onRefresh = viewModel::refreshUsage,
                                 contentPadding = listPadding
                             )
@@ -330,6 +347,28 @@ private fun VoltPulseRootApp(
                     }
                 }
             }
+        }
+
+        var lastDetailMetric by remember { mutableStateOf(TelemetryChartMetric.CURRENT) }
+        LaunchedEffect(detailMetric) {
+            if (detailMetric != null) lastDetailMetric = detailMetric!!
+        }
+
+        AnimatedVisibility(
+            visible = detailMetric != null,
+            enter = slideInHorizontally(spatialOffset) { it } + fadeIn(effectsFloat),
+            exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(effectsFloat)
+        ) {
+            TelemetryDetailScreen(
+                metric = detailMetric ?: lastDetailMetric,
+                snapshot = snapshot,
+                samples = samples,
+                config = config,
+                chartWindow = chartWindow,
+                onSelectMetric = viewModel::openTelemetryDetail,
+                onSelectWindow = viewModel::selectChartWindow,
+                onBack = viewModel::closeTelemetryDetail
+            )
         }
 
         AnimatedVisibility(

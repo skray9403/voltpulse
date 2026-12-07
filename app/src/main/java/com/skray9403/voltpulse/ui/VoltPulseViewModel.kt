@@ -34,10 +34,10 @@ enum class ChartTimeWindow(val label: String, val durationMs: Long) {
     H6("6h", 6 * 60 * 60_000L)
 }
 
-enum class UsageWindow(val label: String) {
-    CURRENT("Current"),
-    WEEK("Week"),
-    MONTH("Month")
+enum class UsageWindow(val label: String, val days: Int) {
+    CURRENT("Current", 1),
+    WEEK("Week", 7),
+    MONTH("Month", 30)
 }
 
 enum class HistoryFilter(val label: String) {
@@ -98,12 +98,24 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
     private val _showChargingScreen = MutableStateFlow(false)
     val showChargingScreen: StateFlow<Boolean> = _showChargingScreen.asStateFlow()
 
+    private val _detailMetric = MutableStateFlow<TelemetryChartMetric?>(null)
+    val detailMetric: StateFlow<TelemetryChartMetric?> = _detailMetric.asStateFlow()
+
     init {
         refreshUsage()
     }
 
     fun selectChartMetric(metric: TelemetryChartMetric) {
         _selectedMetric.value = metric
+    }
+
+    fun openTelemetryDetail(metric: TelemetryChartMetric) {
+        _selectedMetric.value = metric
+        _detailMetric.value = metric
+    }
+
+    fun closeTelemetryDetail() {
+        _detailMetric.value = null
     }
 
     fun selectChartWindow(window: ChartTimeWindow) {
@@ -125,7 +137,10 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshUsage() {
         viewModelScope.launch {
-            _usage.value = app.usageRepository.loadUsageAndWakelocks(health.value.estimatedCapacityMah)
+            _usage.value = app.usageRepository.loadUsageAndWakelocks(
+                estimatedCapacityMah = health.value.estimatedCapacityMah,
+                windowDays = _usageWindow.value.days
+            )
         }
     }
 

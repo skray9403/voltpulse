@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,10 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.ElectricBolt
@@ -35,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.skray9403.voltpulse.data.ActiveSessionStats
 import com.skray9403.voltpulse.data.AlarmConfig
@@ -65,6 +70,8 @@ fun MonitorScreen(
     chartWindow: ChartTimeWindow,
     onSelectMetric: (TelemetryChartMetric) -> Unit,
     onSelectWindow: (ChartTimeWindow) -> Unit,
+    onOpenMetricDetail: (TelemetryChartMetric) -> Unit,
+    onOpenHealthTab: () -> Unit,
     onOpenChargingScreen: () -> Unit,
     onDismissTip: () -> Unit,
     contentPadding: PaddingValues
@@ -156,16 +163,33 @@ fun MonitorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
                             Text(etaLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(etaValue, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                if (health.isHardwareReported) "Hardware SOH" else "Est. Health",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenHealthTab)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (health.isHardwareReported) "Hardware SOH" else "Est. Health",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "Open Health tab",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                             Text(
                                 "${"%.0f".format(health.healthPercent)}% (${health.estimatedCapacityMah} mAh)",
                                 style = MaterialTheme.typography.titleLarge,
@@ -177,7 +201,7 @@ fun MonitorScreen(
             }
         }
 
-        // Live 2x2 Hardware Telemetry Grid
+        // Live 2x2 Hardware Telemetry Grid (tap any tile to open dedicated live detail page)
         item(key = "telemetry_grid") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -190,6 +214,7 @@ fun MonitorScreen(
                         value = "${sign}${"%.0f".format(snapshot.currentNowMa)} mA",
                         subtitle = "Avg ${"%.0f".format(snapshot.currentAvgMa)} mA",
                         accent = MaterialTheme.colorScheme.primary,
+                        onClick = { onOpenMetricDetail(TelemetryChartMetric.CURRENT) },
                         modifier = Modifier.weight(1f)
                     )
                     ExpressiveMetricTile(
@@ -198,6 +223,7 @@ fun MonitorScreen(
                         value = "${"%.2f".format(snapshot.powerWatts)} W",
                         subtitle = "Peak ${"%.1f".format(activeSession.peakWatts)} W",
                         accent = MaterialTheme.colorScheme.tertiary,
+                        onClick = { onOpenMetricDetail(TelemetryChartMetric.POWER) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -211,6 +237,7 @@ fun MonitorScreen(
                         value = tempDisplay,
                         subtitle = "Peak ${BatteryAnalyticsCalculator.formatTemperature(activeSession.peakTempC, config.useFahrenheit)}",
                         accent = if (snapshot.temperatureC >= config.highTempC) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                        onClick = { onOpenMetricDetail(TelemetryChartMetric.TEMP) },
                         modifier = Modifier.weight(1f)
                     )
                     ExpressiveMetricTile(
@@ -219,6 +246,7 @@ fun MonitorScreen(
                         value = "${snapshot.voltageMv} mV",
                         subtitle = if (snapshot.chargeCounterMah > 0f) "${"%.0f".format(snapshot.chargeCounterMah)} mAh left" else snapshot.technology,
                         accent = MaterialTheme.colorScheme.secondary,
+                        onClick = { onOpenMetricDetail(TelemetryChartMetric.VOLTAGE) },
                         modifier = Modifier.weight(1f)
                     )
                 }

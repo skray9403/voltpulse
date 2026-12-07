@@ -36,9 +36,12 @@ class UsageAndWakelockRepository(private val context: Context) {
             PackageManager.PERMISSION_GRANTED
     }
 
-    suspend fun loadUsageAndWakelocks(estimatedCapacityMah: Int): UsageSnapshot = withContext(Dispatchers.IO) {
+    suspend fun loadUsageAndWakelocks(
+        estimatedCapacityMah: Int,
+        windowDays: Int = 1
+    ): UsageSnapshot = withContext(Dispatchers.IO) {
         val usageGranted = hasUsageAccess()
-        val apps = if (usageGranted) queryForegroundApps(estimatedCapacityMah) else emptyList()
+        val apps = if (usageGranted) queryForegroundApps(estimatedCapacityMah, windowDays) else emptyList()
         val dumpGranted = hasDumpPermission()
         val wakelocks = if (dumpGranted) queryWakelocksViaDumpsys() else emptyList()
         UsageSnapshot(
@@ -49,18 +52,24 @@ class UsageAndWakelockRepository(private val context: Context) {
         )
     }
 
-    private fun queryForegroundApps(estimatedCapacityMah: Int): List<AppDrainEntry> {
+    private fun queryForegroundApps(estimatedCapacityMah: Int, windowDays: Int): List<AppDrainEntry> {
         val usm = appContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val pm = appContext.packageManager
         val end = System.currentTimeMillis()
-        val start = end - 24L * 3_600_000L
+        val start = end - windowDays.toLong() * 24L * 3_600_000L
+        val interval = when {
+            windowDays >= 28 -> UsageStatsManager.INTERVAL_MONTHLY
+            windowDays >= 7 -> UsageStatsManager.INTERVAL_WEEKLY
+            else -> UsageStatsManager.INTERVAL_DAILY
+        }
 
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end)
+        val stats = usm.queryUsageStats(interval, start, end)
             .orEmpty()
             .filter { it.totalTimeInForeground > 15_000L }
 
         val launches = mutableMapOf<String, Int>()
-        val events = usm.queryEvents(start, end)
+        val eventStart = end - minOf(windowDays, 7).toLong() * 24L * 3_600_000L
+        val events = usm.queryEvents(eventStart, end)
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
@@ -72,14 +81,16 @@ class UsageAndWakelockRepository(private val context: Context) {
         val aggregated = stats.groupBy { it.packageName }
             .mapValues { (_, list) -> list.sumOf { it.totalTimeInForeground } }
         val totalForegroundMs = aggregated.values.sum().coerceAtLeast(1L)
-        // Approximate 24h active discharge budget proportional to foreground screen time
-        val estimated24hActiveMah = (estimatedCapacityMah * 0.65f)
+        val estimatedBudgetMah = estimatedCapacityMah * 0.65f * windowDays.toFloat()
 
         return aggregated.entries
             .sortedByDescending { it.value }
-            .take(25)
+            .take(30)
             .map { (pkg, fgMs) ->
                 val share = (fgMs.toFloat() / totalForegroundMs.toFloat()).coerceIn(0f, 1f)
+                val estMah = estimatedBudgetMah * share
+                val hours = (fgMs / 3_600_000f).coerceAtLeast(1f / 60f)
+                val drainPctPerHr = ((estMah / estimatedCapacityMah.coerceAtLeast(1500)) * 100f) / hours
                 val label = runCatching {
                     val info = pm.getApplicationInfo(pkg, 0)
                     pm.getApplicationLabel(info).toString()
@@ -89,8 +100,9 @@ class UsageAndWakelockRepository(private val context: Context) {
                     appName = label,
                     foregroundTimeMs = fgMs,
                     launchCount = launches[pkg] ?: 1,
-                    estimatedMah = estimated24hActiveMah * share,
-                    sharePercent = share * 100f
+                    estimatedMah = estMah,
+                    sharePercent = share * 100f,
+                    drainPctPerHr = drainPctPerHr.coerceIn(0.1f, 60f)
                 )
             }
     }
