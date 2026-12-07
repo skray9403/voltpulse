@@ -195,12 +195,14 @@ fun UsageScreen(
                 }
             }
         } else {
-            items(usage.apps, key = { it.packageName }) { app ->
-                val animatedShare by animateFloatAsState(
-                    targetValue = (app.sharePercent / 100f).coerceIn(0.02f, 1f),
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                    label = "app_share_${app.packageName}"
-                )
+            items(usage.apps, key = { it.packageName }, contentType = { "app_row" }) { app ->
+                val shareFraction = (app.sharePercent / 100f).coerceIn(0.02f, 1f)
+                val drainLabel = remember(app.estimatedMah, app.sharePercent) {
+                    "${"%.0f".format(app.estimatedMah)} mAh • ${"%.1f".format(app.sharePercent)}%"
+                }
+                val timeLabel = remember(app.foregroundTimeMs, app.launchCount) {
+                    "${BatteryAnalyticsCalculator.formatDuration(app.foregroundTimeMs)} • ${app.launchCount} launches"
+                }
                 val iconBitmap = rememberAppIcon(app.packageName, 72)
                 ExpressiveSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -249,7 +251,7 @@ fun UsageScreen(
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "${"%.0f".format(app.estimatedMah)} mAh • ${"%.1f".format(app.sharePercent)}%",
+                                        text = drainLabel,
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -263,13 +265,13 @@ fun UsageScreen(
                                 }
                             }
                             Text(
-                                text = "${BatteryAnalyticsCalculator.formatDuration(app.foregroundTimeMs)} • ${app.launchCount} launches",
+                                text = timeLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             LinearProgressIndicator(
-                                progress = { animatedShare },
+                                progress = { shareFraction },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(5.dp)
@@ -338,7 +340,7 @@ fun UsageScreen(
                 }
             }
         } else {
-            items(usage.wakelocks, key = { "${it.packageName}_${it.name}_${it.isActiveNow}" }) { wl ->
+            items(usage.wakelocks, key = { "${it.packageName}_${it.name}_${it.isActiveNow}" }, contentType = { "wakelock_row" }) { wl ->
                 WakelockRowCard(
                     wl = wl,
                     onClick = {

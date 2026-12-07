@@ -79,39 +79,50 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val DefaultCardShape = RoundedCornerShape(24.dp)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveSurfaceCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     onClick: (() -> Unit)? = null,
+    animateSize: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+    val sizeMod = if (animateSize) {
+        Modifier.animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec())
+    } else Modifier
+
+    if (onClick == null) {
+        Surface(
+            modifier = modifier.then(sizeMod),
+            shape = DefaultCardShape,
+            color = containerColor,
+            border = BorderStroke(1.dp, borderColor),
+            tonalElevation = 0.dp
+        ) {
+            content()
+        }
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.975f else 1f,
+        targetValue = if (isPressed) 0.975f else 1f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "card_press_scale"
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (isPressed && onClick != null) 18.dp else 24.dp,
+        targetValue = if (isPressed) 18.dp else 24.dp,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "card_corner_morph"
     )
-
-    val clickModifier = if (onClick != null) {
-        Modifier.clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-        )
-    } else Modifier
+    val shape = if (isPressed) RoundedCornerShape(cornerRadius) else DefaultCardShape
 
     Surface(
         modifier = modifier
@@ -119,12 +130,19 @@ fun ExpressiveSurfaceCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(cornerRadius))
-            .then(clickModifier)
-            .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
-        shape = RoundedCornerShape(cornerRadius),
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .then(sizeMod),
+        shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+        border = BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp
     ) {
         content()

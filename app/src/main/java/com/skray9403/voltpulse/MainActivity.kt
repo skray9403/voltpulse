@@ -188,6 +188,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Root shell intentionally observes ONLY navigation/overlay state so 1-second battery ticks
+ * never trigger recomposition of Scaffold, TopAppBar, NavigationBar, or off-screen tabs.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun VoltPulseRootApp(
@@ -197,23 +201,8 @@ private fun VoltPulseRootApp(
     onToggleOverlay: () -> Unit,
     onOpenSystemNotificationSettings: () -> Unit
 ) {
-    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
-    val samples by viewModel.samples.collectAsStateWithLifecycle()
-    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
-    val dailyBars by viewModel.dailyBars.collectAsStateWithLifecycle()
-    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
-    val health by viewModel.health.collectAsStateWithLifecycle()
-    val sleepMetrics by viewModel.sleepMetrics.collectAsStateWithLifecycle()
-    val config by viewModel.config.collectAsStateWithLifecycle()
-    val usage by viewModel.usage.collectAsStateWithLifecycle()
-    val selectedMetric by viewModel.selectedMetric.collectAsStateWithLifecycle()
-    val chartWindow by viewModel.chartWindow.collectAsStateWithLifecycle()
-    val usageWindow by viewModel.usageWindow.collectAsStateWithLifecycle()
-    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
     val showChargingScreen by viewModel.showChargingScreen.collectAsStateWithLifecycle()
     val detailMetric by viewModel.detailMetric.collectAsStateWithLifecycle()
-    val wakelockFeedback by viewModel.wakelockActionFeedback.collectAsStateWithLifecycle()
-    val selectedAppHistory by viewModel.selectedAppHistory.collectAsStateWithLifecycle()
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { VoltTab.entries.size })
     val scope = rememberCoroutineScope()
@@ -293,12 +282,9 @@ private fun VoltPulseRootApp(
             }
         ) { innerPadding ->
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val listPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
-                bottom = 16.dp
-            )
+            val listPadding = remember {
+                PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+            }
 
             Row(
                 modifier = Modifier
@@ -329,70 +315,34 @@ private fun VoltPulseRootApp(
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (VoltTab.entries[page]) {
-                            VoltTab.MONITOR -> MonitorScreen(
-                                snapshot = snapshot,
-                                samples = samples,
-                                activeSession = activeSession,
-                                health = health,
-                                sleepMetrics = sleepMetrics,
-                                config = config,
-                                selectedMetric = selectedMetric,
-                                chartWindow = chartWindow,
-                                onSelectMetric = viewModel::selectChartMetric,
-                                onSelectWindow = viewModel::selectChartWindow,
-                                onOpenMetricDetail = viewModel::openTelemetryDetail,
+                            VoltTab.MONITOR -> MonitorTabHost(
+                                viewModel = viewModel,
                                 onOpenHealthTab = {
                                     scope.launch { pagerState.animateScrollToPage(VoltTab.HEALTH.ordinal) }
                                 },
-                                onOpenChargingScreen = { viewModel.toggleChargingScreenPreview(true) },
-                                onDismissTip = { viewModel.updateConfig { it.copy(showDailyTips = false) } },
                                 contentPadding = listPadding
                             )
-                            VoltTab.HEALTH -> HealthScreen(
-                                health = health,
-                                snapshot = snapshot,
-                                sessions = sessions,
-                                config = config,
-                                onUpdateConfig = viewModel::updateConfig,
+                            VoltTab.HEALTH -> HealthTabHost(
+                                viewModel = viewModel,
                                 contentPadding = listPadding
                             )
-                            VoltTab.USAGE -> UsageScreen(
-                                usage = usage,
-                                sleepMetrics = sleepMetrics,
-                                usageWindow = usageWindow,
-                                wakelockFeedback = wakelockFeedback,
-                                selectedAppHistory = selectedAppHistory,
-                                onSelectUsageWindow = viewModel::selectUsageWindow,
+                            VoltTab.USAGE -> UsageTabHost(
+                                viewModel = viewModel,
                                 onRequestUsagePermission = onRequestUsagePermission,
                                 onOpenAppInfo = onOpenAppInfo,
-                                onLoadAppHistory = viewModel::loadAppHistory,
-                                onClearAppHistory = viewModel::clearAppHistory,
-                                onRevokeWakelock = viewModel::revokeWakelock,
-                                onRestoreWakelock = viewModel::restoreWakelock,
-                                onForceStopApp = viewModel::forceStopApp,
-                                onClearWakelockFeedback = viewModel::clearWakelockFeedback,
-                                onRefresh = viewModel::refreshUsage,
                                 contentPadding = listPadding
                             )
-                            VoltTab.HISTORY -> HistoryScreen(
-                                sessions = sessions,
-                                dailyBars = dailyBars,
-                                filter = historyFilter,
-                                config = config,
-                                onSelectFilter = viewModel::selectHistoryFilter,
-                                onExportPdf = viewModel::exportPdfReport,
-                                onExportCsv = viewModel::exportCsv,
-                                onExportJson = viewModel::exportJsonBackup,
+                            VoltTab.HISTORY -> HistoryTabHost(
+                                viewModel = viewModel,
                                 contentPadding = listPadding
                             )
-                            VoltTab.ALARMS -> AlarmsSettingsScreen(
-                                config = config,
-                                onUpdateConfig = viewModel::updateConfig,
-                                onToggleOverlayPermission = onToggleOverlay,
+                            VoltTab.ALARMS -> SettingsTabHost(
+                                viewModel = viewModel,
+                                onToggleOverlay = onToggleOverlay,
                                 onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
                                 contentPadding = listPadding
                             )
@@ -412,15 +362,9 @@ private fun VoltPulseRootApp(
             enter = slideInHorizontally(spatialOffset) { it } + fadeIn(effectsFloat),
             exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(effectsFloat)
         ) {
-            TelemetryDetailScreen(
-                metric = detailMetric ?: lastDetailMetric,
-                snapshot = snapshot,
-                samples = samples,
-                config = config,
-                chartWindow = chartWindow,
-                onSelectMetric = viewModel::openTelemetryDetail,
-                onSelectWindow = viewModel::selectChartWindow,
-                onBack = viewModel::closeTelemetryDetail
+            TelemetryDetailOverlayHost(
+                viewModel = viewModel,
+                metric = detailMetric ?: lastDetailMetric
             )
         }
 
@@ -431,11 +375,171 @@ private fun VoltPulseRootApp(
             exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.92f) +
                 fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
-            AmbientChargingScreen(
-                snapshot = snapshot,
-                config = config,
-                onDismiss = { viewModel.toggleChargingScreenPreview(false) }
-            )
+            AmbientChargingOverlayHost(viewModel = viewModel)
         }
     }
+}
+
+@Composable
+private fun MonitorTabHost(
+    viewModel: VoltPulseViewModel,
+    onOpenHealthTab: () -> Unit,
+    contentPadding: PaddingValues
+) {
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val samples by viewModel.samples.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
+    val health by viewModel.health.collectAsStateWithLifecycle()
+    val sleepMetrics by viewModel.sleepMetrics.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val selectedMetric by viewModel.selectedMetric.collectAsStateWithLifecycle()
+    val chartWindow by viewModel.chartWindow.collectAsStateWithLifecycle()
+
+    MonitorScreen(
+        snapshot = snapshot,
+        samples = samples,
+        activeSession = activeSession,
+        health = health,
+        sleepMetrics = sleepMetrics,
+        config = config,
+        selectedMetric = selectedMetric,
+        chartWindow = chartWindow,
+        onSelectMetric = viewModel::selectChartMetric,
+        onSelectWindow = viewModel::selectChartWindow,
+        onOpenMetricDetail = viewModel::openTelemetryDetail,
+        onOpenHealthTab = onOpenHealthTab,
+        onOpenChargingScreen = { viewModel.toggleChargingScreenPreview(true) },
+        onDismissTip = { viewModel.updateConfig { it.copy(showDailyTips = false) } },
+        contentPadding = contentPadding
+    )
+}
+
+@Composable
+private fun HealthTabHost(
+    viewModel: VoltPulseViewModel,
+    contentPadding: PaddingValues
+) {
+    val health by viewModel.health.collectAsStateWithLifecycle()
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+
+    HealthScreen(
+        health = health,
+        snapshot = snapshot,
+        sessions = sessions,
+        config = config,
+        onUpdateConfig = viewModel::updateConfig,
+        contentPadding = contentPadding
+    )
+}
+
+@Composable
+private fun UsageTabHost(
+    viewModel: VoltPulseViewModel,
+    onRequestUsagePermission: () -> Unit,
+    onOpenAppInfo: (String) -> Unit,
+    contentPadding: PaddingValues
+) {
+    val usage by viewModel.usage.collectAsStateWithLifecycle()
+    val sleepMetrics by viewModel.sleepMetrics.collectAsStateWithLifecycle()
+    val usageWindow by viewModel.usageWindow.collectAsStateWithLifecycle()
+    val wakelockFeedback by viewModel.wakelockActionFeedback.collectAsStateWithLifecycle()
+    val selectedAppHistory by viewModel.selectedAppHistory.collectAsStateWithLifecycle()
+
+    UsageScreen(
+        usage = usage,
+        sleepMetrics = sleepMetrics,
+        usageWindow = usageWindow,
+        wakelockFeedback = wakelockFeedback,
+        selectedAppHistory = selectedAppHistory,
+        onSelectUsageWindow = viewModel::selectUsageWindow,
+        onRequestUsagePermission = onRequestUsagePermission,
+        onOpenAppInfo = onOpenAppInfo,
+        onLoadAppHistory = viewModel::loadAppHistory,
+        onClearAppHistory = viewModel::clearAppHistory,
+        onRevokeWakelock = viewModel::revokeWakelock,
+        onRestoreWakelock = viewModel::restoreWakelock,
+        onForceStopApp = viewModel::forceStopApp,
+        onClearWakelockFeedback = viewModel::clearWakelockFeedback,
+        onRefresh = viewModel::refreshUsage,
+        contentPadding = contentPadding
+    )
+}
+
+@Composable
+private fun HistoryTabHost(
+    viewModel: VoltPulseViewModel,
+    contentPadding: PaddingValues
+) {
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val dailyBars by viewModel.dailyBars.collectAsStateWithLifecycle()
+    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+
+    HistoryScreen(
+        sessions = sessions,
+        dailyBars = dailyBars,
+        filter = historyFilter,
+        config = config,
+        onSelectFilter = viewModel::selectHistoryFilter,
+        onExportPdf = viewModel::exportPdfReport,
+        onExportCsv = viewModel::exportCsv,
+        onExportJson = viewModel::exportJsonBackup,
+        contentPadding = contentPadding
+    )
+}
+
+@Composable
+private fun SettingsTabHost(
+    viewModel: VoltPulseViewModel,
+    onToggleOverlay: () -> Unit,
+    onOpenSystemNotificationSettings: () -> Unit,
+    contentPadding: PaddingValues
+) {
+    val config by viewModel.config.collectAsStateWithLifecycle()
+
+    AlarmsSettingsScreen(
+        config = config,
+        onUpdateConfig = viewModel::updateConfig,
+        onToggleOverlayPermission = onToggleOverlay,
+        onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+        contentPadding = contentPadding
+    )
+}
+
+@Composable
+private fun TelemetryDetailOverlayHost(
+    viewModel: VoltPulseViewModel,
+    metric: TelemetryChartMetric
+) {
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val samples by viewModel.samples.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val chartWindow by viewModel.chartWindow.collectAsStateWithLifecycle()
+
+    TelemetryDetailScreen(
+        metric = metric,
+        snapshot = snapshot,
+        samples = samples,
+        config = config,
+        chartWindow = chartWindow,
+        onSelectMetric = viewModel::openTelemetryDetail,
+        onSelectWindow = viewModel::selectChartWindow,
+        onBack = viewModel::closeTelemetryDetail
+    )
+}
+
+@Composable
+private fun AmbientChargingOverlayHost(
+    viewModel: VoltPulseViewModel
+) {
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+
+    AmbientChargingScreen(
+        snapshot = snapshot,
+        config = config,
+        onDismiss = { viewModel.toggleChargingScreenPreview(false) }
+    )
 }
