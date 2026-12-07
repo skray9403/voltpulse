@@ -32,6 +32,9 @@ android {
             isShrinkResources = true
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
+            vcsInfo {
+                include = false
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -67,15 +70,11 @@ android {
             )
         }
     }
-
-    vcsInfo {
-        include = false
-    }
 }
 
 composeCompiler {
-    includeSourceInformation = false
-    includeTraceMarkers = false
+    includeSourceInformation.set(false)
+    includeTraceMarkers.set(false)
 }
 
 dependencies {
