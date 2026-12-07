@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.skray9403.voltpulse.VoltPulseApp
 import com.skray9403.voltpulse.data.ActiveSessionStats
 import com.skray9403.voltpulse.data.AlarmConfig
+import com.skray9403.voltpulse.data.AppHistoricalUsage
 import com.skray9403.voltpulse.data.BatteryHealthReport
 import com.skray9403.voltpulse.data.BatterySnapshot
 import com.skray9403.voltpulse.data.ChargeSession
@@ -105,6 +106,9 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
     private val _wakelockActionFeedback = MutableStateFlow<WakelockActionResult?>(null)
     val wakelockActionFeedback: StateFlow<WakelockActionResult?> = _wakelockActionFeedback.asStateFlow()
 
+    private val _selectedAppHistory = MutableStateFlow<AppHistoricalUsage?>(null)
+    val selectedAppHistory: StateFlow<AppHistoricalUsage?> = _selectedAppHistory.asStateFlow()
+
     init {
         refreshUsage()
     }
@@ -174,6 +178,20 @@ class VoltPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearWakelockFeedback() {
         _wakelockActionFeedback.value = null
+    }
+
+    fun loadAppHistory(packageName: String) {
+        _selectedAppHistory.value = null
+        viewModelScope.launch {
+            _selectedAppHistory.value = app.usageRepository.loadAppHistoricalUsage(
+                packageName = packageName,
+                estimatedCapacityMah = health.value.estimatedCapacityMah
+            )
+        }
+    }
+
+    fun clearAppHistory() {
+        _selectedAppHistory.value = null
     }
 
     fun updateConfig(transform: (AlarmConfig) -> AlarmConfig) {

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,12 +63,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.skray9403.voltpulse.data.AppDrainEntry
+import com.skray9403.voltpulse.data.AppHistoricalUsage
 import com.skray9403.voltpulse.data.BatteryAnalyticsCalculator
 import com.skray9403.voltpulse.data.SleepMetrics
 import com.skray9403.voltpulse.data.UsageSnapshot
 import com.skray9403.voltpulse.data.WakelockActionResult
 import com.skray9403.voltpulse.data.WakelockEntry
 import com.skray9403.voltpulse.ui.UsageWindow
+import com.skray9403.voltpulse.ui.components.ExpressiveAppHistoryChart
 import com.skray9403.voltpulse.ui.components.ExpressiveMetricTile
 import com.skray9403.voltpulse.ui.components.ExpressiveSegmentedBar
 import com.skray9403.voltpulse.ui.components.ExpressiveSurfaceCard
@@ -79,9 +83,12 @@ fun UsageScreen(
     sleepMetrics: SleepMetrics,
     usageWindow: UsageWindow,
     wakelockFeedback: WakelockActionResult?,
+    selectedAppHistory: AppHistoricalUsage?,
     onSelectUsageWindow: (UsageWindow) -> Unit,
     onRequestUsagePermission: () -> Unit,
     onOpenAppInfo: (String) -> Unit,
+    onLoadAppHistory: (String) -> Unit,
+    onClearAppHistory: () -> Unit,
     onRevokeWakelock: (String) -> Unit,
     onRestoreWakelock: (String) -> Unit,
     onForceStopApp: (String) -> Unit,
@@ -106,22 +113,7 @@ fun UsageScreen(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "usage_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "App Usage",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh usage")
-                }
-            }
-        }
+
 
         item(key = "usage_window") {
             ExpressiveSegmentedBar(
@@ -212,7 +204,11 @@ fun UsageScreen(
                 ExpressiveSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    onClick = { selectedApp = app }
+                    onClick = {
+                        onClearWakelockFeedback()
+                        selectedApp = app
+                        onLoadAppHistory(app.packageName)
+                    }
                 ) {
                     Row(
                         modifier = Modifier
@@ -278,7 +274,9 @@ fun UsageScreen(
                                     .height(5.dp)
                                     .clip(CircleShape),
                                 color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
                             )
                         }
                     }
@@ -360,12 +358,17 @@ fun UsageScreen(
             }.getOrNull()
         }
         ModalBottomSheet(
-            onDismissRequest = { selectedApp = null },
+            onDismissRequest = {
+                selectedApp = null
+                onClearAppHistory()
+                onClearWakelockFeedback()
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -442,9 +445,64 @@ fun UsageScreen(
                     )
                 }
 
+                // Historical 7-day & 30-day battery usage for this app
+                ExpressiveSurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("7-Day Usage History", style = MaterialTheme.typography.titleMedium)
+                            val h = selectedAppHistory?.takeIf { it.packageName == appDetail.packageName }
+                            if (h != null) {
+                                Text(
+                                    text = "Avg ${BatteryAnalyticsCalculator.formatDuration(h.avgDailyMs)}/day",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        val history = selectedAppHistory?.takeIf { it.packageName == appDetail.packageName }
+                        if (history == null) {
+                            Text(
+                                text = "Loading 7-day & 30-day usage history…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            ExpressiveAppHistoryChart(points = history.dailyPoints)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SheetMetricCard(
+                                    label = "Last 7 Days",
+                                    value = "${"%.0f".format(history.total7dMah)} mAh",
+                                    sub = BatteryAnalyticsCalculator.formatDuration(history.total7dMs),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SheetMetricCard(
+                                    label = "Last 30 Days",
+                                    value = "${"%.0f".format(history.total30dMah)} mAh",
+                                    sub = BatteryAnalyticsCalculator.formatDuration(history.total30dMs),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Button(
                     onClick = {
                         selectedApp = null
+                        onClearAppHistory()
                         onOpenAppInfo(appDetail.packageName)
                     },
                     modifier = Modifier.fillMaxWidth()

@@ -75,7 +75,7 @@ fun TelemetryDetailScreen(
 
     val filteredSamples = remember(samples, chartWindow, modeFilter) {
         val cutoff = System.currentTimeMillis() - chartWindow.durationMs
-        val byTime = samples.filter { it.timestampMs >= cutoff }.ifEmpty { samples.takeLast(30) }
+        val byTime = samples.filter { it.timestampMs >= cutoff }.let { if (it.size < 2) samples.takeLast(20) else it }
         when (modeFilter) {
             TelemetryModeFilter.ALL -> byTime
             TelemetryModeFilter.CHARGING -> byTime.filter { it.isCharging }

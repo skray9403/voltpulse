@@ -16,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,25 +23,32 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -50,13 +56,14 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,14 +84,15 @@ import com.skray9403.voltpulse.ui.screens.MonitorScreen
 import com.skray9403.voltpulse.ui.screens.TelemetryDetailScreen
 import com.skray9403.voltpulse.ui.screens.UsageScreen
 import com.skray9403.voltpulse.ui.theme.VoltPulseTheme
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
-private enum class VoltTab(val label: String, val icon: ImageVector) {
-    MONITOR("Monitor", Icons.Rounded.Bolt),
-    HEALTH("Health", Icons.Rounded.Favorite),
-    USAGE("Usage", Icons.Rounded.PieChart),
-    HISTORY("History", Icons.Rounded.History),
-    ALARMS("Settings", Icons.Rounded.NotificationsActive)
+private enum class VoltTab(val label: String, val pageTitle: String, val icon: ImageVector) {
+    MONITOR("Monitor", "VoltPulse", Icons.Rounded.Bolt),
+    HEALTH("Health", "Battery Health", Icons.Rounded.Favorite),
+    USAGE("Usage", "App Usage", Icons.Rounded.PieChart),
+    HISTORY("History", "Statistics & History", Icons.Rounded.History),
+    ALARMS("Settings", "Alarms & Settings", Icons.Rounded.NotificationsActive)
 }
 
 class MainActivity : ComponentActivity() {
@@ -180,7 +188,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun VoltPulseRootApp(
     viewModel: VoltPulseViewModel,
@@ -205,16 +213,18 @@ private fun VoltPulseRootApp(
     val showChargingScreen by viewModel.showChargingScreen.collectAsStateWithLifecycle()
     val detailMetric by viewModel.detailMetric.collectAsStateWithLifecycle()
     val wakelockFeedback by viewModel.wakelockActionFeedback.collectAsStateWithLifecycle()
+    val selectedAppHistory by viewModel.selectedAppHistory.collectAsStateWithLifecycle()
 
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val activeTab = VoltTab.entries[selectedTabIndex]
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { VoltTab.entries.size })
+    val scope = rememberCoroutineScope()
+    val activeTab = VoltTab.entries[pagerState.currentPage]
     val haptic = LocalHapticFeedback.current
 
-    if (selectedTabIndex != 0 && !showChargingScreen && detailMetric == null) {
+    if (pagerState.currentPage != 0 && !showChargingScreen && detailMetric == null) {
         PredictiveBackHandler { progress ->
             try {
                 progress.collect { }
-                selectedTabIndex = 0
+                scope.launch { pagerState.animateScrollToPage(0) }
             } catch (_: CancellationException) {
             }
         }
@@ -226,19 +236,53 @@ private fun VoltPulseRootApp(
         val effectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
         Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = activeTab.pageTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            maxLines = 1
+                        )
+                    },
+                    actions = {
+                        when (activeTab) {
+                            VoltTab.MONITOR -> {
+                                FilledTonalButton(
+                                    onClick = { viewModel.toggleChargingScreenPreview(true) },
+                                    modifier = Modifier.padding(end = 12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = "Ambient screen")
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Ambient")
+                                }
+                            }
+                            VoltTab.USAGE -> {
+                                IconButton(onClick = viewModel::refreshUsage) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh usage")
+                                }
+                            }
+                            else -> Unit
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                )
+            },
             bottomBar = {
                 if (!isExpanded) {
-                    // Standard docked Material 3 NavigationBar (no floating bar)
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         tonalElevation = 0.dp
                     ) {
                         VoltTab.entries.forEachIndexed { idx, tab ->
                             NavigationBarItem(
-                                selected = idx == selectedTabIndex,
+                                selected = idx == pagerState.currentPage,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedTabIndex = idx
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
                                 },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label, maxLines = 1) }
@@ -252,11 +296,15 @@ private fun VoltPulseRootApp(
             val listPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + 16.dp
+                top = 8.dp,
+                bottom = 16.dp
             )
 
-            Row(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
                 if (isExpanded) {
                     NavigationRail(
                         modifier = Modifier
@@ -266,10 +314,10 @@ private fun VoltPulseRootApp(
                     ) {
                         VoltTab.entries.forEachIndexed { idx, tab ->
                             NavigationRailItem(
-                                selected = idx == selectedTabIndex,
+                                selected = idx == pagerState.currentPage,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedTabIndex = idx
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
                                 },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) }
@@ -279,18 +327,12 @@ private fun VoltPulseRootApp(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    AnimatedContent(
-                        targetState = activeTab,
-                        transitionSpec = {
-                            val forward = targetState.ordinal >= initialState.ordinal
-                            val enterOffset = if (forward) { w: Int -> w / 5 } else { w: Int -> -w / 5 }
-                            val exitOffset = if (forward) { w: Int -> -w / 6 } else { w: Int -> w / 6 }
-                            (slideInHorizontally(spatialOffset, enterOffset) + fadeIn(effectsFloat)) togetherWith
-                                (slideOutHorizontally(spatialOffset, exitOffset) + fadeOut(effectsFloat))
-                        },
-                        label = "tab_transition"
-                    ) { tab ->
-                        when (tab) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        when (VoltTab.entries[page]) {
                             VoltTab.MONITOR -> MonitorScreen(
                                 snapshot = snapshot,
                                 samples = samples,
@@ -303,7 +345,9 @@ private fun VoltPulseRootApp(
                                 onSelectMetric = viewModel::selectChartMetric,
                                 onSelectWindow = viewModel::selectChartWindow,
                                 onOpenMetricDetail = viewModel::openTelemetryDetail,
-                                onOpenHealthTab = { selectedTabIndex = VoltTab.HEALTH.ordinal },
+                                onOpenHealthTab = {
+                                    scope.launch { pagerState.animateScrollToPage(VoltTab.HEALTH.ordinal) }
+                                },
                                 onOpenChargingScreen = { viewModel.toggleChargingScreenPreview(true) },
                                 onDismissTip = { viewModel.updateConfig { it.copy(showDailyTips = false) } },
                                 contentPadding = listPadding
@@ -321,9 +365,12 @@ private fun VoltPulseRootApp(
                                 sleepMetrics = sleepMetrics,
                                 usageWindow = usageWindow,
                                 wakelockFeedback = wakelockFeedback,
+                                selectedAppHistory = selectedAppHistory,
                                 onSelectUsageWindow = viewModel::selectUsageWindow,
                                 onRequestUsagePermission = onRequestUsagePermission,
                                 onOpenAppInfo = onOpenAppInfo,
+                                onLoadAppHistory = viewModel::loadAppHistory,
+                                onClearAppHistory = viewModel::clearAppHistory,
                                 onRevokeWakelock = viewModel::revokeWakelock,
                                 onRestoreWakelock = viewModel::restoreWakelock,
                                 onForceStopApp = viewModel::forceStopApp,

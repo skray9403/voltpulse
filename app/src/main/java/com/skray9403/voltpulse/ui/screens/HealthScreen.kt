@@ -90,9 +90,9 @@ fun HealthScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Battery Health",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "Design Capacity",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FilledTonalButton(onClick = { showDesignSheet = true }) {
                     Icon(Icons.Rounded.Edit, contentDescription = null)
@@ -143,7 +143,9 @@ fun HealthScreen(
                             .height(12.dp)
                             .clip(CircleShape),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(

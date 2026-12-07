@@ -189,6 +189,24 @@ data class AppDrainEntry(
 )
 
 @Immutable
+data class AppDailyUsagePoint(
+    val dayLabel: String,
+    val foregroundMs: Long,
+    val estimatedMah: Float
+)
+
+@Immutable
+data class AppHistoricalUsage(
+    val packageName: String,
+    val dailyPoints: List<AppDailyUsagePoint>,
+    val total7dMs: Long,
+    val total7dMah: Float,
+    val total30dMs: Long,
+    val total30dMah: Float,
+    val avgDailyMs: Long
+)
+
+@Immutable
 data class WakelockEntry(
     val name: String,
     val packageName: String,

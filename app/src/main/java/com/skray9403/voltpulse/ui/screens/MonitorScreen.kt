@@ -87,7 +87,7 @@ fun MonitorScreen(
 
     val windowedSamples = remember(samples, chartWindow) {
         val cutoff = System.currentTimeMillis() - chartWindow.durationMs
-        samples.filter { it.timestampMs >= cutoff }.ifEmpty { samples.takeLast(30) }
+        samples.filter { it.timestampMs >= cutoff }.let { if (it.size < 2) samples.takeLast(20) else it }
     }
     val chartValues = windowedSamples.map { s ->
         when (selectedMetric) {
@@ -116,29 +116,11 @@ fun MonitorScreen(
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "VoltPulse",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${snapshot.chargerType.label} • ${snapshot.technology} • ${snapshot.systemHealthLabel}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        FilledTonalButton(onClick = onOpenChargingScreen) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = "Charging screen")
-                            Spacer(Modifier.width(4.dp))
-                            Text("Ambient")
-                        }
-                    }
+                    Text(
+                        text = "${snapshot.chargerType.label} • ${snapshot.technology} • ${snapshot.systemHealthLabel}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -149,13 +131,7 @@ fun MonitorScreen(
                         speedLabel = snapshot.chargingSpeedLabel
                     )
 
-                    if (snapshot.isCharging) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LinearWavyProgressIndicator(
-                            progress = { (snapshot.level / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+
 
                     Spacer(modifier = Modifier.height(14.dp))
 

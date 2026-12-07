@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.skray9403.voltpulse.data.AppDailyUsagePoint
 import com.skray9403.voltpulse.data.ChargeSession
 import com.skray9403.voltpulse.data.DailyHistoryBar
 import kotlin.math.PI
@@ -122,6 +124,7 @@ fun ExpressiveSurfaceCard(
             .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
         tonalElevation = 0.dp
     ) {
         content()
@@ -149,7 +152,7 @@ fun RollingMetricText(
     ) { target ->
         Text(
             text = target,
-            style = style,
+            style = style.copy(fontFeatureSettings = "tnum"),
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -835,6 +838,61 @@ fun ExpressiveHealthScatterChart(
                 radius = if (isSel) 6.5.dp.toPx() else 4.dp.toPx(),
                 center = pt
             )
+        }
+    }
+}
+
+/**
+ * 7-day per-app daily battery usage bar chart shown inside the App Battery Detail sheet.
+ */
+@Composable
+fun ExpressiveAppHistoryChart(
+    points: List<AppDailyUsagePoint>,
+    modifier: Modifier = Modifier
+) {
+    val barColor = MaterialTheme.colorScheme.primary
+    val emptyColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val maxMah = remember(points) {
+        (points.maxOfOrNull { it.estimatedMah } ?: 10f).coerceAtLeast(10f)
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+        ) {
+            if (points.isEmpty()) return@Canvas
+            val slotW = size.width / points.size
+            val barW = (slotW * 0.44f).coerceAtMost(22.dp.toPx())
+
+            points.forEachIndexed { idx, pt ->
+                val cx = slotW * idx + slotW / 2f
+                val h = if (pt.estimatedMah > 0.5f) {
+                    ((pt.estimatedMah / maxMah) * size.height).coerceAtLeast(8.dp.toPx())
+                } else {
+                    6.dp.toPx()
+                }
+                drawRoundRect(
+                    color = if (pt.estimatedMah > 0.5f) barColor else emptyColor,
+                    topLeft = Offset(cx - barW / 2f, size.height - h),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            points.forEach { pt ->
+                Text(
+                    text = pt.dayLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

@@ -49,13 +49,7 @@ fun AlarmsSettingsScreen(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "alarms_header") {
-            Text(
-                text = "Alarms & Settings",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+
 
         // Charge Limit Alarm
         item(key = "charge_limit") {

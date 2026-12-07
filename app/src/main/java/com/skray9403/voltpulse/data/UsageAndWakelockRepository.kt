@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 data class UsageSnapshot(
     val hasUsagePermission: Boolean,
@@ -363,5 +366,66 @@ class UsageAndWakelockRepository(private val context: Context) {
             }
         }
         return total
+    }
+
+    /**
+     * Queries Android UsageStatsManager for per-app 7-day daily breakdown and 30-day cumulative usage.
+     */
+    suspend fun loadAppHistoricalUsage(
+        packageName: String,
+        estimatedCapacityMah: Int
+    ): AppHistoricalUsage = withContext(Dispatchers.IO) {
+        val usm = appContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val end = System.currentTimeMillis()
+        val cal = Calendar.getInstance()
+        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+        val mahPerHour = (estimatedCapacityMah.coerceAtLeast(2500) * 0.14f)
+
+        val dailyPoints = mutableListOf<AppDailyUsagePoint>()
+        var total7dMs = 0L
+
+        for (daysAgo in 6 downTo 0) {
+            val dayStart = Calendar.getInstance().apply {
+                timeInMillis = end
+                add(Calendar.DAY_OF_YEAR, -daysAgo)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val dayEnd = if (daysAgo == 0) end else dayStart + 86_400_000L - 1L
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, dayStart, dayEnd).orEmpty()
+            val fgMs = stats
+                .filter { it.packageName == packageName && it.lastTimeStamp >= dayStart && it.firstTimeStamp <= dayEnd }
+                .sumOf { it.totalTimeInForeground }
+                .coerceAtMost(86_400_000L)
+            total7dMs += fgMs
+            val estMah = (fgMs / 3_600_000f) * mahPerHour
+            cal.timeInMillis = dayStart
+            dailyPoints.add(
+                AppDailyUsagePoint(
+                    dayLabel = dayFmt.format(cal.time).take(2),
+                    foregroundMs = fgMs,
+                    estimatedMah = estMah
+                )
+            )
+        }
+
+        val start30d = end - 30L * 86_400_000L
+        val stats30d = usm.queryUsageStats(UsageStatsManager.INTERVAL_MONTHLY, start30d, end).orEmpty()
+        val total30dMs = stats30d
+            .filter { it.packageName == packageName }
+            .sumOf { it.totalTimeInForeground }
+            .coerceAtLeast(total7dMs)
+
+        AppHistoricalUsage(
+            packageName = packageName,
+            dailyPoints = dailyPoints,
+            total7dMs = total7dMs,
+            total7dMah = (total7dMs / 3_600_000f) * mahPerHour,
+            total30dMs = total30dMs,
+            total30dMah = (total30dMs / 3_600_000f) * mahPerHour,
+            avgDailyMs = total7dMs / 7L
+        )
     }
 }

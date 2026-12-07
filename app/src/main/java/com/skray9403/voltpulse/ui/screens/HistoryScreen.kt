@@ -81,13 +81,7 @@ fun HistoryScreen(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "history_header") {
-            Text(
-                text = "Statistics & History",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+
 
         // 10-Day Dual-Bar History Chart Card (matching Battery Guru)
         item(key = "ten_day_chart") {
@@ -153,12 +147,12 @@ fun HistoryScreen(
                         FilledTonalButton(onClick = onExportPdf, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text("PDF")
+                            Text("PDF", maxLines = 1)
                         }
                         FilledTonalButton(onClick = onExportCsv, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.FileDownload, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text("CSV")
+                            Text("CSV", maxLines = 1)
                         }
                         FilledTonalButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.SaveAlt, contentDescription = null)
